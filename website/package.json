@@ -49,7 +49,7 @@
   "overrides": {
     "tinypool": "^2.2.0",
     "serialize-javascript": "^7.1.4",
-    "minimatch": "^11.0.4",
+    "minimatch": "^11.0.10",
     "uuid": "^14.0.3"
   }
 }
