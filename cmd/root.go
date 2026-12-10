@@ -37,7 +37,24 @@ var (
 	// (install, uninstall, init, config, completion, version) are deliberately
 	// absent: they are one-shot and stay CLI-only, listed by --help.
 	rootMenu = []string{"commit", "issue", "branch", "review", "log"}
+
+	// started is set once a command passed cobra's checks and is about to run.
+	started bool
 )
+
+// Execute runs root. An error cobra raised before any command started (an
+// unknown command or flag, wrong arguments) is a typing error: it ends with
+// the help to read.
+func Execute(root *cobra.Command) error {
+	started = false
+
+	c, err := root.ExecuteC()
+	if err != nil && !started {
+		return fmt.Errorf("%w\nRun '%s --help' for usage.", err, c.CommandPath())
+	}
+
+	return err
+}
 
 // GetRootCmd builds and returns the root Cobra command.
 func GetRootCmd() (*cobra.Command, error) {
@@ -50,8 +67,10 @@ func GetRootCmd() (*cobra.Command, error) {
 	}
 
 	rootCmd := &cobra.Command{
-		Use:   appConfig.ProgName,
-		Short: "Git Zen workFlow: issue → branch → commit → review → close",
+		Use:           appConfig.ProgName,
+		SilenceErrors: true, // main prints the error, once
+		SilenceUsage:  true,
+		Short:         "Git Zen workFlow: issue → branch → commit → review → close",
 		Long: `A TUI powered CLI that wraps a git-flow workflow (issue → branch → commit →
 review → close) with optional issue-tracker integration.
 
@@ -88,8 +107,7 @@ not on the home screen.`,
 			return runHome(cmd, appConfig.ProgName, menuSubs(cmd), newHomeDeps())
 		},
 		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
-			cmd.SilenceUsage = true
-			cmd.SilenceErrors = true
+			started = true
 
 			if isDebug {
 				slog.SetDefault(slog.New(slog.NewTextHandler(cmd.OutOrStdout(), &slog.HandlerOptions{

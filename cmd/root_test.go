@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -168,4 +169,40 @@ func TestGetRootCmd_help(t *testing.T) {
 		}
 		walk(root)
 	})
+}
+
+func TestExecute_UsageHint(t *testing.T) {
+	cases := []struct {
+		args []string
+		hint string // "" when no hint is due
+	}{
+		{[]string{"close"}, "Run 'git-zf --help' for usage."},
+		{[]string{"--nope"}, "Run 'git-zf --help' for usage."},
+		{[]string{"issue", "sync", "extra"}, "Run 'git-zf issue sync --help' for usage."},
+		{[]string{"boom"}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			root, err := GetRootCmd()
+			if err != nil {
+				t.Fatalf("GetRootCmd: %v", err)
+			}
+			root.AddCommand(&cobra.Command{
+				Use:  "boom",
+				RunE: func(*cobra.Command, []string) error { return errors.New("boom") },
+			})
+			root.SetArgs(tc.args)
+
+			err = Execute(root)
+			if err == nil {
+				t.Fatal("Execute: no error")
+			}
+			if got := strings.Contains(err.Error(), "--help' for usage."); got != (tc.hint != "") {
+				t.Fatalf("error = %q, want hint %q", err, tc.hint)
+			}
+			if tc.hint != "" && !strings.HasSuffix(err.Error(), "\n"+tc.hint) {
+				t.Errorf("error = %q, want it to end with %q", err, tc.hint)
+			}
+		})
+	}
 }
