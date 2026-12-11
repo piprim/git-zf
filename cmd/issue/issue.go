@@ -32,7 +32,7 @@ issues.
 
 Without a subcommand the issue table opens, as git zf issue list does.`,
 		// No subcommand: the list, whose table starts, shows and edits
-		// an issue. The git zf menu runs this with the root command.
+		// an issue. The git zf menu runs this command as itself.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return i.issueListRunE(cmd, issueListFlags{})
 		},

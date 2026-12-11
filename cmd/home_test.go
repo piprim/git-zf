@@ -42,12 +42,7 @@ func homeCmd(t *testing.T, subs ...*cobra.Command) (cmd *cobra.Command, out, err
 	cmd.SetOut(out)
 	cmd.SetErr(errOut)
 	cmd.AddCommand(subs...)
-	cmd.SetArgs(nil)
-	if err := cmd.ExecuteContext(t.Context()); err != nil {
-		t.Fatalf("prime the command's context: %v", err)
-	}
-	out.Reset()
-	errOut.Reset()
+	cmd.SetContext(t.Context())
 
 	return cmd, out, errOut
 }
@@ -124,7 +119,7 @@ func TestRunHome(t *testing.T) {
 		}
 	})
 
-	t.Run("runs the picked command with the parent and asks again", func(t *testing.T) {
+	t.Run("runs the picked command as itself and asks again", func(t *testing.T) {
 		t.Parallel()
 
 		var ran []*cobra.Command
@@ -136,8 +131,8 @@ func TestRunHome(t *testing.T) {
 		if err := runHome(cmd, "git-zf", []*cobra.Command{commit}, d); err != nil {
 			t.Fatalf("runHome: %v", err)
 		}
-		if len(ran) != 1 || ran[0] != cmd {
-			t.Errorf("commit ran with %v, want once with the parent", ran)
+		if len(ran) != 1 || ran[0] != commit || ran[0].Context() != cmd.Context() {
+			t.Errorf("commit ran with %v, want once as itself, holding the parent's context", ran)
 		}
 		if len(p.cursors) != 2 || p.cursors[0] != "" || p.cursors[1] != "commit" {
 			t.Errorf("cursors = %q, want an empty one then commit", p.cursors)

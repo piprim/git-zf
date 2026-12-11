@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -67,13 +68,7 @@ func newParent(t *testing.T, subs ...*cobra.Command) (*cobra.Command, *bytes.Buf
 	parent.SetErr(&out)
 	parent.AddCommand(subs...)
 	// Mirror what cobra does before RunE: the executing command carries a ctx.
-	// cobra v1.1.3 has no SetContext; ExecuteContext on a no-op parent sets it.
-	parent.RunE = func(*cobra.Command, []string) error { return nil }
-	parent.SetArgs(nil)
-	if err := parent.ExecuteContext(t.Context()); err != nil {
-		t.Fatalf("prime parent context: %v", err)
-	}
-	out.Reset()
+	parent.SetContext(t.Context())
 
 	return parent, &out
 }
@@ -81,7 +76,7 @@ func newParent(t *testing.T, subs ...*cobra.Command) (*cobra.Command, *bytes.Buf
 func TestRunMenu(t *testing.T) {
 	t.Parallel()
 
-	t.Run("dispatches to the picked subcommand with the parent command", func(t *testing.T) {
+	t.Run("runs the picked subcommand as itself, holding the parent's context", func(t *testing.T) {
 		t.Parallel()
 
 		var gotCommit, gotIssue *cobra.Command
@@ -96,11 +91,64 @@ func TestRunMenu(t *testing.T) {
 		if gotCommit != nil {
 			t.Error("commit RunE was called, want only issue")
 		}
-		if gotIssue != parent {
-			t.Errorf("issue RunE received %v, want the parent command", gotIssue)
+		if gotIssue != issue {
+			t.Fatalf("issue RunE received %q, want the subcommand itself", gotIssue.Name())
+		}
+		if gotIssue.Context() != parent.Context() {
+			t.Error("the subcommand does not hold the parent's context")
 		}
 		if p.calls != 2 {
 			t.Errorf("menu shown %d times, want 2: again after the action", p.calls)
+		}
+	})
+
+	t.Run("a subcommand writes where the parent's output is set", func(t *testing.T) {
+		t.Parallel()
+
+		hello := &cobra.Command{Use: "hello", RunE: func(cmd *cobra.Command, _ []string) error {
+			fmt.Fprint(cmd.OutOrStdout(), "hello")
+
+			return nil
+		}}
+		parent, out := newParent(t, hello)
+		p := &scriptedMenuPrompter{pick: "hello"}
+
+		if err := RunMenu(parent, "git zf:", []*cobra.Command{hello}, p); err != nil {
+			t.Fatalf("RunMenu: %v", err)
+		}
+		if out.String() != "hello" {
+			t.Errorf("output = %q, want hello on the parent's stdout", out.String())
+		}
+	})
+
+	t.Run("a menu inside a menu: the leaf holds the context and the streams", func(t *testing.T) {
+		t.Parallel()
+
+		var got *cobra.Command
+		leaf := &cobra.Command{Use: "leaf", RunE: func(cmd *cobra.Command, _ []string) error {
+			got = cmd
+			fmt.Fprint(cmd.OutOrStdout(), "leaf")
+
+			return nil
+		}}
+		mid := &cobra.Command{Use: "mid", RunE: func(cmd *cobra.Command, _ []string) error {
+			return RunMenu(cmd, "mid:", []*cobra.Command{leaf}, &scriptedMenuPrompter{pick: "leaf"})
+		}}
+		mid.AddCommand(leaf)
+		parent, out := newParent(t, mid)
+		p := &scriptedMenuPrompter{pick: "mid"}
+
+		if err := RunMenu(parent, "git zf:", []*cobra.Command{mid}, p); err != nil {
+			t.Fatalf("RunMenu: %v", err)
+		}
+		if got != leaf {
+			t.Fatalf("leaf RunE received %q, want the leaf itself", got.Name())
+		}
+		if got.Context() != parent.Context() {
+			t.Error("the leaf does not hold the root's context")
+		}
+		if out.String() != "leaf" {
+			t.Errorf("output = %q, want leaf on the root's stdout", out.String())
 		}
 	})
 

@@ -97,21 +97,11 @@ func TestBranchList(t *testing.T) {
 	})
 }
 
-// TestNewRunE_InteractiveDispatch is a regression test for the bug where
-// `git zf branch` → "New" dispatched through the branch root command (which
-// defines no --variant flag) and the handler tried to read that flag, failing
-// with "read --variant flag: flag accessed but not defined: variant". The
-// branch menu (cmdutil.RunMenu) runs the subcommand's RunE with the root
-// command, so that RunE must tolerate the missing flag.
-func TestNewRunE_InteractiveDispatch(t *testing.T) {
+// TestNewCmd_Flags pins the flags of `branch new` and that the command runs
+// as itself, the way a menu runs it (cmdutil.RunSub): no flag parsed.
+func TestNewCmd_Flags(t *testing.T) {
 	b := New(&config.AppConfig{})
 	root := b.GetRootCmd()
-
-	t.Run("branch root command defines no --variant flag", func(t *testing.T) {
-		if root.Flags().Lookup("variant") != nil {
-			t.Fatal("branch root command unexpectedly defines a --variant flag")
-		}
-	})
 
 	t.Run("new subcommand still defines --variant", func(t *testing.T) {
 		newSub, _, err := root.Find([]string{"new"})
@@ -123,7 +113,7 @@ func TestNewRunE_InteractiveDispatch(t *testing.T) {
 		}
 	})
 
-	t.Run("new's RunE on the root command tolerates the undefined --variant flag", func(t *testing.T) {
+	t.Run("new run as itself fails outside a repository", func(t *testing.T) {
 		t.Chdir(t.TempDir()) // a directory outside any git repo
 
 		newSub, _, err := root.Find([]string{"new"})
@@ -131,15 +121,11 @@ func TestNewRunE_InteractiveDispatch(t *testing.T) {
 			t.Fatalf("find new subcommand: %v", err)
 		}
 
-		err = newSub.RunE(root, nil) // what the branch menu does
+		newSub.SetContext(t.Context())
+		err = newSub.RunE(newSub, nil) // what a menu does
 		if err == nil {
 			t.Fatal("expected an error outside a git repo, got nil")
 		}
-		if strings.Contains(err.Error(), "flag accessed but not defined") {
-			t.Fatalf("regression: dispatch path still reads the undefined --variant flag: %v", err)
-		}
-		// The flow fails later, at repo detection — proving flag reading was
-		// passed without error.
 		if !strings.Contains(err.Error(), "git repository") {
 			t.Fatalf("expected a git-repository error, got: %v", err)
 		}
@@ -195,12 +181,12 @@ func TestPrCmd(t *testing.T) {
 			t.Fatalf("find pr: %v", err)
 		}
 	})
-	t.Run("pr's RunE on the root command tolerates the undefined flags", func(t *testing.T) {
+	t.Run("pr run as itself fails outside a repository", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 		sub, _, _ := root.Find([]string{"pr"})
-		err := sub.RunE(root, nil) // what the branch menu does
-		if err == nil || strings.Contains(err.Error(), "flag accessed but not defined") {
-			t.Fatalf("err = %v", err)
+		sub.SetContext(t.Context())
+		if err := sub.RunE(sub, nil); err == nil { // what a menu does
+			t.Fatal("expected an error outside a git repo, got nil")
 		}
 	})
 }

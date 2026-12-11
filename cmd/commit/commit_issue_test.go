@@ -766,9 +766,9 @@ func runCommit(t *testing.T, dir string, form formPlay, parent *cobra.Command, a
 	quiet(cmd)
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 
-	if parent != nil {
-		quiet(parent)
-		run.err = cmd.RunE(parent, nil)
+	if parent != nil { // the home screen: the command as itself, no flag parsed
+		cmd.SetContext(parent.Context())
+		run.err = cmd.RunE(cmd, nil)
 
 		return run
 	}
@@ -926,11 +926,8 @@ func TestCommitCmd_Issue(t *testing.T) {
 
 	t.Run("from the home screen a stored key is read and left alone", func(t *testing.T) {
 		dir := repo(t, "12")
-		parent := &cobra.Command{Use: "git-zf", RunE: func(*cobra.Command, []string) error { return nil }}
-		parent.SetArgs(nil)
-		if err := parent.ExecuteContext(t.Context()); err != nil {
-			t.Fatalf("prime the command's context: %v", err)
-		}
+		parent := &cobra.Command{Use: "git-zf"}
+		parent.SetContext(t.Context())
 
 		run := runCommit(t, dir, formAbort, parent)
 		if !run.called || run.prefill["scope"] != "12" || run.defaults.Skip {

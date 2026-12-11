@@ -2,7 +2,6 @@ package issue
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/piprim/git-zf/cmd/cmdutil"
@@ -65,11 +64,8 @@ func TestMergeTargetCandidates(t *testing.T) {
 	}
 }
 
-// TestCloseRunE_InteractiveDispatch is a regression test for `git zf issue` →
-// "Close": the menu dispatches through the issue root command, which defines no
-// --base flag, and closeRunE failed with "read --base flag: flag accessed but
-// not defined: base". The handler must treat a missing flag as "not set".
-func TestCloseRunE_InteractiveDispatch(t *testing.T) {
+// TestCloseCmd_Flags pins the flags of `issue close`.
+func TestCloseCmd_Flags(t *testing.T) {
 	i := New(&config.AppConfig{})
 	root := i.GetRootCmd()
 
@@ -78,27 +74,9 @@ func TestCloseRunE_InteractiveDispatch(t *testing.T) {
 		t.Fatalf("find close subcommand: %v", err)
 	}
 
-	t.Run("issue root command defines no --base flag", func(t *testing.T) {
-		if root.Flags().Lookup("base") != nil {
-			t.Fatal("issue root command unexpectedly defines a --base flag")
-		}
-	})
-
 	t.Run("close subcommand still defines --base", func(t *testing.T) {
 		if closeSub.Flags().Lookup("base") == nil {
 			t.Fatal("close subcommand lost its --base flag")
-		}
-	})
-
-	t.Run("closeRunE on the root command does not read the undefined --base flag", func(t *testing.T) {
-		t.Chdir(t.TempDir()) // a directory outside any git repo
-
-		err := i.closeRunE(root, nil)
-		if err == nil {
-			t.Fatal("expected an error outside a git repo, got nil")
-		}
-		if strings.Contains(err.Error(), "flag accessed but not defined") {
-			t.Fatalf("regression: dispatch path still reads the undefined --base flag: %v", err)
 		}
 	})
 

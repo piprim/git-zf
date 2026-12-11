@@ -52,12 +52,10 @@ func (huhMenuPrompter) Select(ctx context.Context, title string, subs []*cobra.C
 // shows a menu of subs, runs the picked one, and shows the menu again until
 // the user leaves it.
 //
-// The picked subcommand's RunE receives cmd — the parent, currently executing
-// command — rather than itself. cobra v1.1.3 offers no SetContext, and the
-// parent is the only command carrying a live Context and IO streams. Flag
-// reads on the parent tolerate the missing flags (pflag reports unknown flags
-// as unchanged; pushflow.ReadFlags checks Lookup first; string flags are read
-// through StringFlag), so the subcommand runs on its interactive defaults.
+// The picked subcommand runs as itself, after it is given cmd's context. Its
+// flags are never parsed on this path, so they hold their defaults and the
+// subcommand runs interactively. It must be a child of cmd: that is how it
+// finds cmd's IO streams.
 //
 // Esc / ctrl+c on the menu exits quietly; a non-interactive stdin prints the
 // group's help instead, so scripts keep the pre-menu behaviour. What an
@@ -90,8 +88,8 @@ func RunMenu(cmd *cobra.Command, title string, subs []*cobra.Command, p MenuProm
 	}
 }
 
-// RunSub runs sub's RunE with cmd, the executing parent (see RunMenu), for a
-// screen that is shown again afterwards: a form left with esc is no error,
+// RunSub runs sub as itself, with the context of cmd, the executing parent
+// (see RunMenu), for a screen that is shown again afterwards: a form left with esc is no error,
 // and any other failure is printed on cmd's stderr as "error: <name>: <err>",
 // then held by tui.Pause when the screen would cover it. It returns an error
 // only for a sub that cannot run.
@@ -109,7 +107,8 @@ func runAction(cmd, sub *cobra.Command) (failed bool, err error) {
 	if sub.RunE == nil {
 		return false, fmt.Errorf("action %q has no RunE", sub.Name())
 	}
-	if err := sub.RunE(cmd, nil); err != nil && !errors.Is(err, huh.ErrUserAborted) {
+	sub.SetContext(cmd.Context())
+	if err := sub.RunE(sub, nil); err != nil && !errors.Is(err, huh.ErrUserAborted) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "error: %s: %v\n", sub.Name(), err)
 
 		return true, nil

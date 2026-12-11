@@ -55,7 +55,7 @@ func newHomeDeps() homeDeps {
 
 // runHome is the RunE body of bare `git zf`: it shows the home screen, runs
 // what is picked, and shows the screen again until q. subs run as
-// cmdutil.RunMenu runs them, with cmd, the executing parent.
+// cmdutil.RunMenu runs them: as themselves, with cmd's context.
 //
 // Without a terminal on stdin the help is printed and nothing else, checked
 // first so a script sees the same thing in a repository or out of one. With
