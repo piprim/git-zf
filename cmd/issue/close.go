@@ -16,6 +16,7 @@ import (
 	"github.com/piprim/git-zf/commit"
 	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/git"
+	"github.com/piprim/git-zf/internal/pkg"
 	issuepkg "github.com/piprim/git-zf/issue"
 	reviewpkg "github.com/piprim/git-zf/review"
 	"github.com/piprim/git-zf/tracker"
@@ -61,24 +62,24 @@ type closeDeps struct {
 
 // CloseIssue is `issue close <issueSlug>` for a caller outside the package,
 // narrowed to branchName when given: the branch table runs it for the row
-// under the cursor. cmd may be another command (the flags are read tolerantly).
-func CloseIssue(ctx context.Context, cmd *cobra.Command, cfg *config.AppConfig, issueSlug, branchName string) error {
-	deps, err := buildCloseDeps(ctx, cmd, cfg)
+// under the cursor. No push flag: the push is proposed.
+// ioStreams must be the caller's own: never the *pkg.IO of another client.
+func CloseIssue(ctx context.Context, ioStreams *pkg.IO, cfg *config.AppConfig, issueSlug, branchName string) error {
+	deps, err := buildCloseDeps(ctx, ioStreams, cfg)
 	if err != nil {
 		return err
 	}
-	deps.push, deps.noPush = pushflow.ReadFlags(cmd)
 	deps.pushConfirm = pushflow.NewHuhConfirm()
 	deps.issueID, deps.branchName = issueSlug, branchName
 
 	return runClose(ctx, deps, newHuhPrompter(deps.client, cfg))
 }
 
-// buildCloseDeps constructs the production closeDeps from a cobra command.
+// buildCloseDeps constructs the production closeDeps on ioStreams.
 // Returns an error if the repo cannot be opened. When cfg.IssueTracker.Type == "" the returned deps.tracker is
 // nil (runClose treats that as "skip tracker update").
-func buildCloseDeps(ctx context.Context, cmd *cobra.Command, cfg *config.AppConfig) (closeDeps, error) {
-	client, invokedFrom, err := cmdutil.NewMainClientForCmd(cmd, cfg)
+func buildCloseDeps(ctx context.Context, ioStreams *pkg.IO, cfg *config.AppConfig) (closeDeps, error) {
+	client, invokedFrom, err := cmdutil.NewMainClient(ioStreams, cfg)
 	if err != nil {
 		return closeDeps{}, err
 	}
@@ -105,7 +106,7 @@ func buildCloseDeps(ctx context.Context, cmd *cobra.Command, cfg *config.AppConf
 
 // invokedBranchFor resolves the branch checked out in the working tree the
 // command was typed in. client is anchored on the MAIN tree (see
-// cmdutil.NewMainClientForCmd), so its own CurrentBranch() answers for the main
+// cmdutil.NewMainClient), so its own CurrentBranch() answers for the main
 // checkout, not for the linked worktree the user may be standing in. Resolution
 // is by worktree listing: the entry whose Path is the same directory as
 // invokedFrom. Falls back to client.CurrentBranch() when invokedFrom is empty
@@ -143,6 +144,10 @@ var ErrReviewChangesRequested = errors.New("reviewer requested changes")
 var ErrApprovalNotSigned = errors.New("no verified approval of the approved commit")
 
 func (i Issue) getCloseCmd() *cobra.Command {
+	var (
+		pf   cmdutil.PushFlags
+		base string
+	)
 	cmd := &cobra.Command{
 		Use:   "close [<id>]",
 		Short: "Close an issue by merging its branch",
@@ -164,34 +169,32 @@ Closing always merges. For a duplicate or an issue that will not be worked
 on, git zf issue abandon <id> closes it without a merge. --base, --push and
 --no-push apply with or without <id>.`,
 		Args: cobra.MaximumNArgs(1),
-		RunE: i.closeRunE,
+		RunE: func(cmd *cobra.Command, args []string) error { return i.closeRunE(cmd, args, base, pf) },
 	}
 
-	cmd.Flags().String("base", "",
+	cmd.Flags().StringVar(&base, "base", "",
 		"merge target branch (default: parent integration branch or base, with an interactive picker)")
 
-	pushflow.AddFlags(cmd)
+	cmdutil.AddPushFlags(cmd, &pf)
 
 	return cmd
 }
 
-func (i Issue) closeRunE(cmd *cobra.Command, args []string) error {
+func (i Issue) closeRunE(cmd *cobra.Command, args []string, base string, pf cmdutil.PushFlags) error {
 	ctx := cmd.Context()
 
-	deps, err := buildCloseDeps(ctx, cmd, i.appConfig)
+	deps, err := buildCloseDeps(ctx, cmdutil.IOForCmd(cmd), i.appConfig)
 	if err != nil {
 		return err
 	}
-	// Tolerant read: the `git zf issue` menu dispatches here with the parent
-	// command, which has no --base flag.
-	deps.baseOverride = cmdutil.StringFlag(cmd, "base")
-	deps.push, deps.noPush = pushflow.ReadFlags(cmd)
+	deps.baseOverride = base
+	deps.push, deps.noPush = pf.Push, pf.NoPush
 	deps.pushConfirm = pushflow.NewHuhConfirm()
 	if len(args) > 0 {
 		deps.issueID = args[0]
 	}
 
-	return runClose(ctx, deps, newHuhPrompter(deps.client, i.appConfig))
+	return runClose(ctx, deps, i.closePrompter(deps.client, i.appConfig))
 }
 
 // runClose runs the full merge → record → tracker → delete-branch pipeline

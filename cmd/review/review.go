@@ -9,11 +9,14 @@ import (
 // Review is the `git zf review` command group.
 type Review struct {
 	appConfig *config.AppConfig
+	// prompter asks what the subcommands ask; the tests of the commands
+	// script it.
+	prompter ReviewPrompter
 }
 
 // New creates a Review command group.
 func New(appConfig *config.AppConfig) Review {
-	return Review{appConfig: appConfig}
+	return Review{appConfig: appConfig, prompter: &huhReviewPrompter{}}
 }
 
 // GetRootCmd returns the `review` cobra command with all subcommands

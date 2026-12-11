@@ -151,6 +151,10 @@ type prDeps struct {
 }
 
 func (b Branch) prCmd() *cobra.Command {
+	var (
+		pf  cmdutil.PushFlags
+		yes bool
+	)
 	cmd := &cobra.Command{
 		Use:   "pr [branch]",
 		Short: "Open a pull request for a branch on the forge",
@@ -167,7 +171,7 @@ the base, and "Closes #N" when the issue is mirrored with the tracker.`,
 			if err != nil {
 				return err //nolint:wrapcheck // already names the cause
 			}
-			d, err := b.prDepsFor(cmd, c)
+			d, err := b.prDepsFor(c, pf, yes)
 			if err != nil {
 				return err
 			}
@@ -180,22 +184,20 @@ the base, and "Closes #N" when the issue is mirrored with the tracker.`,
 			return runPr(cmd.Context(), d, name)
 		},
 	}
-	cmd.Flags().BoolP("yes", "y", false, "non-interactive: refused, a pull request needs a title")
-	pushflow.AddFlags(cmd)
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "non-interactive: refused, a pull request needs a title")
+	cmdutil.AddPushFlags(cmd, &pf)
 
 	return cmd
 }
 
-// runPr opens a pull request for branchName (the current branch when "").
-// prDepsFor is the production prDeps of cmd, which may be the branch root
-// command (the table runs pr with it): the flags are read tolerantly.
-func (b Branch) prDepsFor(cmd *cobra.Command, c *git.Client) (prDeps, error) {
+// prDepsFor is the production prDeps: pf and yes hold the flags of `branch
+// pr`, and are the zero values for the table.
+func (b Branch) prDepsFor(c *git.Client, pf cmdutil.PushFlags, yes bool) (prDeps, error) {
 	d := prDeps{
 		client: c, cfg: b.appConfig, trackerType: b.appConfig.IssueTracker.Type,
 		pushConfirm: pushflow.NewHuhConfirm(), form: HuhPullRequestForm(),
 	}
-	d.push, d.noPush = pushflow.ReadFlags(cmd)
-	d.yes = cmdutil.StringFlag(cmd, "yes") == "true"
+	d.push, d.noPush, d.yes = pf.Push, pf.NoPush, yes
 	if d.trackerType != "" {
 		t, err := tracker.New(b.appConfig.IssueTracker)
 		if err != nil {
@@ -207,6 +209,7 @@ func (b Branch) prDepsFor(cmd *cobra.Command, c *git.Client) (prDeps, error) {
 	return d, nil
 }
 
+// runPr opens a pull request for branchName (the current branch when "").
 func runPr(ctx context.Context, d prDeps, branchName string) error {
 	switch {
 	case d.trackerType == "":

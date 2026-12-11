@@ -29,7 +29,7 @@ request start a new round.
 The review record is pushed.`,
 		Args: cobra.NoArgs,
 		RunE: withDeps(r.appConfig, func(ctx context.Context, deps reviewDeps) error {
-			return runReviewCancelInteractive(ctx, deps, &huhReviewPrompter{})
+			return runReviewCancelInteractive(ctx, deps, r.prompter)
 		}),
 	}
 }

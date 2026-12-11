@@ -7,12 +7,13 @@ import (
 	"os"
 	"strings"
 
-	"github.com/piprim/git-zf/cmd/pushflow"
+	"github.com/piprim/git-zf/cmd/cmdutil"
 	reviewpkg "github.com/piprim/git-zf/review"
 	"github.com/spf13/cobra"
 )
 
 func (r Review) getRejectCmd() *cobra.Command {
+	var pf cmdutil.PushFlags
 	cmd := &cobra.Command{
 		Use:   "reject",
 		Short: "Request changes on a review, with a reason",
@@ -29,21 +30,23 @@ the issue came from a tracker a status update is proposed.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			deps, err := buildReviewDeps(ctx, cmd, r.appConfig)
+			deps, err := buildReviewDeps(cmd, r.appConfig)
 			if err != nil {
 				return err
 			}
+			deps.push, deps.noPush = pf.Push, pf.NoPush
 			reason, given, err := rejectReasonFromFlags(cmd)
 			if err != nil {
 				return err
 			}
 
-			return runReviewRejectInteractive(ctx, deps, &huhReviewPrompter{}, reason, !given)
+			return runReviewRejectInteractive(ctx, deps, r.prompter, reason, !given)
 		},
 	}
 	cmd.Flags().StringP("message", "m", "", "reason for requesting changes (skips the prompt)")
 	cmd.Flags().StringP("file", "F", "", "read the reason from a file, e.g. a Markdown note (skips the prompt)")
-	pushflow.AddFlags(cmd)
+	cmdutil.AddPushFlags(cmd, &pf)
+
 	return cmd
 }
 

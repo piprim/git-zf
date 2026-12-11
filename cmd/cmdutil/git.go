@@ -9,32 +9,35 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// NewClientForCmd builds a git.Client wired to cmd's IO streams and pins
-// the remote from cfg when configured.
-func NewClientForCmd(cmd *cobra.Command, cfg *config.AppConfig) (*git.Client, error) {
-	c, err := git.NewClient(&pkg.IO{
-		In:  cmd.InOrStdin(),
-		Out: cmd.OutOrStdout(),
-		Err: cmd.ErrOrStderr(),
-	})
+// IOForCmd returns a fresh *pkg.IO on cmd's streams. Never share one between
+// two clients: a spinner replaces its Out and Err in place.
+func IOForCmd(cmd *cobra.Command) *pkg.IO {
+	return &pkg.IO{In: cmd.InOrStdin(), Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr()}
+}
+
+// NewClient builds a git.Client on ioStreams and pins the remote from cfg
+// when configured.
+func NewClient(ioStreams *pkg.IO, cfg *config.AppConfig) (*git.Client, error) {
+	c, err := git.NewClient(ioStreams)
 	if err != nil {
 		return nil, fmt.Errorf("not a git repository: %w", err)
 	}
 	if cfg.Branch.Remote != "" {
 		c.SetRemote(cfg.Branch.Remote)
 	}
+
 	return c, nil
 }
 
-// NewMainClientForCmd opens the repository like NewClientForCmd and re-anchors
-// the client on the main working tree when the command was typed inside a
-// linked worktree. invokedFrom is the working-tree root of the directory the
-// command was typed in, so callers can tell whether a worktree they remove is
-// the one the user's shell is standing in.
-func NewMainClientForCmd(
-	cmd *cobra.Command, cfg *config.AppConfig,
+// NewMainClient opens the repository like NewClient and re-anchors the client
+// on the main working tree when the command was typed inside a linked
+// worktree. invokedFrom is the working-tree root of the directory the command
+// was typed in, so callers can tell whether a worktree they remove is the one
+// the user's shell is standing in.
+func NewMainClient(
+	ioStreams *pkg.IO, cfg *config.AppConfig,
 ) (mainClient *git.Client, invokedFrom string, err error) {
-	c, err := NewClientForCmd(cmd, cfg)
+	c, err := NewClient(ioStreams, cfg)
 	if err != nil {
 		return nil, "", err
 	}
@@ -47,16 +50,14 @@ func NewMainClientForCmd(
 	return mainClient, invokedFrom, nil
 }
 
-// StringFlag returns the value of the string flag name on cmd, or "" when cmd
-// does not define it. Handlers reached from a menu run with the *parent*
-// command (see RunMenu and the issue / branch menus), which lacks the
-// subcommand's flags: a strict cmd.Flags().GetString then fails with "flag
-// accessed but not defined". Reading through StringFlag treats a missing flag
-// as "not set", which is what an interactive run means.
-func StringFlag(cmd *cobra.Command, name string) string {
-	if f := cmd.Flags().Lookup(name); f != nil {
-		return f.Value.String()
-	}
+// NewClientForCmd is NewClient on cmd's streams.
+func NewClientForCmd(cmd *cobra.Command, cfg *config.AppConfig) (*git.Client, error) {
+	return NewClient(IOForCmd(cmd), cfg)
+}
 
-	return ""
+// NewMainClientForCmd is NewMainClient on cmd's streams.
+func NewMainClientForCmd(
+	cmd *cobra.Command, cfg *config.AppConfig,
+) (mainClient *git.Client, invokedFrom string, err error) {
+	return NewMainClient(IOForCmd(cmd), cfg)
 }

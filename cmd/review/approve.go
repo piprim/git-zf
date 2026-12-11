@@ -4,12 +4,13 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/piprim/git-zf/cmd/pushflow"
+	"github.com/piprim/git-zf/cmd/cmdutil"
 	reviewpkg "github.com/piprim/git-zf/review"
 	"github.com/spf13/cobra"
 )
 
 func (r Review) getApproveCmd() *cobra.Command {
+	var pf cmdutil.PushFlags
 	cmd := &cobra.Command{
 		Use:   "approve",
 		Short: "Approve a review — signals the branch is ready to close",
@@ -35,10 +36,13 @@ The review record is pushed (--push / --no-push skip the proposal), and when
 the issue came from a tracker a status update is proposed.`,
 		Args: cobra.NoArgs,
 		RunE: withDeps(r.appConfig, func(ctx context.Context, deps reviewDeps) error {
-			return runReviewApproveInteractive(ctx, deps, &huhReviewPrompter{})
+			deps.push, deps.noPush = pf.Push, pf.NoPush
+
+			return runReviewApproveInteractive(ctx, deps, r.prompter)
 		}),
 	}
-	pushflow.AddFlags(cmd)
+	cmdutil.AddPushFlags(cmd, &pf)
+
 	return cmd
 }
 

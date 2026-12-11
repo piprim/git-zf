@@ -343,11 +343,25 @@ func wantKey(t *testing.T, dir, branchName string, want ...string) {
 	}
 }
 
+// checkArgs runs checkIssueFlag as the commit command does for args: --issue
+// given or not, and its raw value.
+func checkArgs(ctx context.Context, t *testing.T, c *git.Client, args ...string) (issueFlag, error) {
+	t.Helper()
+
+	flags := issueCmd(t, args...).Flags()
+	raw, err := flags.GetString("issue")
+	if err != nil {
+		t.Fatalf("read --issue: %v", err)
+	}
+
+	return checkIssueFlag(ctx, c, flags.Changed("issue"), raw)
+}
+
 // checked runs checkIssueFlag with args and fails the test on a refusal.
 func checked(t *testing.T, c *git.Client, args ...string) issueFlag {
 	t.Helper()
 
-	f, err := checkIssueFlag(t.Context(), issueCmd(t, args...), c)
+	f, err := checkArgs(t.Context(), t, c, args...)
 	if err != nil {
 		t.Fatalf("checkIssueFlag(%v): %v", args, err)
 	}
@@ -518,22 +532,6 @@ func TestIssueFlag(t *testing.T) {
 		}
 	})
 
-	t.Run("a command that does not define the flag leaves a stored key alone", func(t *testing.T) {
-		t.Parallel()
-		dir, c := newIssueRepo(t)
-		setKey(t, dir, "master", "12")
-
-		f, err := checkIssueFlag(t.Context(), &cobra.Command{Use: "git-zf"}, c)
-		if err != nil || f.given {
-			t.Fatalf("flag = %+v, %v", f, err)
-		}
-		if err := f.store(t.Context(), c); err != nil {
-			t.Fatalf("store: %v", err)
-		}
-		wantKey(t, dir, "master", "12")
-		wantHint(t, f.hint(t.Context(), c), commitpkg.IssueHint{IssueID: "12"})
-	})
-
 	t.Run("--issue alone does not skip the options form", func(t *testing.T) {
 		t.Parallel()
 
@@ -563,7 +561,7 @@ func TestIssueFlag(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		_, err := checkIssueFlag(ctx, issueCmd(t, "--issue", "12"), c)
+		_, err := checkArgs(ctx, t, c, "--issue", "12")
 		if err == nil || strings.Contains(err.Error(), "detached") {
 			t.Errorf("err = %v", err)
 		}
@@ -587,7 +585,7 @@ func TestIssueFlag(t *testing.T) {
 			t.Fatal("the rig is wrong: branch.Find does not fail")
 		}
 
-		if _, err := checkIssueFlag(t.Context(), issueCmd(t, "--issue", "12"), c); err == nil {
+		if _, err := checkArgs(t.Context(), t, c, "--issue", "12"); err == nil {
 			t.Error("--issue 12 accepted with unreadable branch chains")
 		}
 		wantKey(t, dir, "master", "7")
@@ -660,7 +658,7 @@ func TestIssueFlag_Refusals(t *testing.T) {
 				before = []string{tt.seeded}
 			}
 
-			_, err := checkIssueFlag(t.Context(), issueCmd(t, "--issue", tt.value), c)
+			_, err := checkArgs(t.Context(), t, c, "--issue", tt.value)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Errorf("err = %v, want one holding %q", err, tt.wantErr)
 			}
@@ -992,4 +990,24 @@ func TestCommitCmd_Issue(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The push flags are bound to the commit command and reach the push proposal
+// that follows the commit. runCommit always passes --no-push. Not parallel:
+// runE opens the repository of the working directory.
+func TestCommitCmd_PushFlags(t *testing.T) {
+	t.Run("--push with --no-push is refused at the push proposal", func(t *testing.T) {
+		dir, _ := newIssueRepo(t)
+		run := runCommit(t, dir, formSubmit, nil, "--push")
+		if run.err == nil || !strings.Contains(run.err.Error(), "--push and --no-push are mutually exclusive") {
+			t.Errorf("err = %v, want the refusal of both flags", run.err)
+		}
+	})
+
+	t.Run("--no-push alone commits without a question", func(t *testing.T) {
+		dir, _ := newIssueRepo(t)
+		if run := runCommit(t, dir, formSubmit, nil); run.err != nil {
+			t.Errorf("err = %v, want none", run.err)
+		}
+	})
 }

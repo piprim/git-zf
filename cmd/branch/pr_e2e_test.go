@@ -1,6 +1,7 @@
 package branch
 
 import (
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -248,4 +249,69 @@ func TestRunPr_FromAFork(t *testing.T) {
 			t.Errorf("err %v, calls %d, opened %+v", err, form.Calls, ft.RecordedPullRequests)
 		}
 	})
+}
+
+// --yes is bound to the command that defines it: both spellings reach runPr,
+// which refuses them. The command opens the repository of the working
+// directory and builds the tracker itself, hence the chdir and the fake
+// tracker type: runPr checks the forge before it looks at --yes.
+func TestPrCmd_YesRefused(t *testing.T) {
+	r, _ := newPrRig(t)
+	r.cfg.IssueTracker = config.IssueTrackerConfig{Type: "fake"}
+	t.Chdir(r.dir)
+
+	for _, flag := range []string{"--yes", "-y"} {
+		t.Run(flag+" is refused: a pull request needs a title", func(t *testing.T) {
+			root := New(r.cfg).GetRootCmd()
+			root.SilenceUsage, root.SilenceErrors = true, true
+			root.SetArgs([]string{"pr", flag})
+
+			err := root.ExecuteContext(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "a pull request needs a title: run without --yes") {
+				t.Errorf("err = %v, want the --yes refusal", err)
+			}
+		})
+	}
+
+	t.Run("without the flag --yes is not refused: the run goes on to the branch check", func(t *testing.T) {
+		root := New(r.cfg).GetRootCmd()
+		root.SilenceUsage, root.SilenceErrors = true, true
+		root.SetArgs([]string{"pr", "no-such-branch"})
+
+		err := root.ExecuteContext(t.Context())
+		if err == nil || !strings.Contains(err.Error(), `branch "no-such-branch" does not exist`) {
+			t.Errorf("err = %v, want the refusal of the unknown branch", err)
+		}
+	})
+}
+
+// The push flags are bound to `branch pr` and reach the push that precedes
+// the form, for a branch the forge does not hold yet. Not parallel: the
+// command opens the repository of the working directory.
+func TestPrCmd_PushFlags(t *testing.T) {
+	r, _ := newPrRig(t)
+	r.cfg.IssueTracker = config.IssueTrackerConfig{Type: "fake"}
+	r.addLocalBranch(t, "feat-local") // never pushed
+	t.Chdir(r.dir)
+
+	for name, tc := range map[string]struct {
+		flags []string
+		want  string
+	}{
+		"--push with --no-push is refused":                {[]string{"--push", "--no-push"}, "--push and --no-push are mutually exclusive"},
+		"--no-push alone refuses a branch not pushed yet": {[]string{"--no-push"}, `branch "feat-local" is not on origin yet: push it first`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := New(r.cfg).GetRootCmd()
+			root.SilenceUsage, root.SilenceErrors = true, true
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			root.SetArgs(append([]string{"pr", "feat-local"}, tc.flags...))
+
+			err := root.ExecuteContext(t.Context())
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
 }

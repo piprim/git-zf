@@ -11,13 +11,11 @@ import (
 	"strings"
 
 	"github.com/piprim/git-zf/branch"
-	"github.com/piprim/git-zf/cmd/cmdutil"
 	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/git"
 	"github.com/piprim/git-zf/issue"
 	"github.com/piprim/git-zf/tracker"
 	"github.com/piprim/git-zf/tui"
-	"github.com/spf13/cobra"
 )
 
 // StartDeps bundles the long-lived dependencies the start flow needs.
@@ -47,21 +45,16 @@ func (d StartDeps) errW() io.Writer {
 	return d.Client.IO().Err
 }
 
-// BuildStartDeps constructs the production StartDeps from a cobra command.
-// Returns an error if the repo cannot be opened or if a configured tracker
-// (cfg.IssueTracker.Type != "") fails to initialise. When
+// BuildStartDeps constructs the production StartDeps on client. Returns an
+// error if a configured tracker (cfg.IssueTracker.Type != "") fails to
+// initialise. When
 // cfg.IssueTracker.Type == "" the returned deps.Tracker is nil and
 // RunIssueStart falls through to the manual issue-input flow.
 func BuildStartDeps(
-	cmd *cobra.Command,
+	client *git.Client,
 	cfg *config.AppConfig,
 	flags issue.IssueStartFlags,
 ) (StartDeps, error) {
-	client, err := cmdutil.NewClientForCmd(cmd, cfg)
-	if err != nil {
-		return StartDeps{}, err
-	}
-
 	deps := StartDeps{Client: client, Cfg: cfg, Flags: flags}
 
 	if cfg.IssueTracker.Type != "" {

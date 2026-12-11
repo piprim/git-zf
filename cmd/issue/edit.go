@@ -40,8 +40,7 @@ issue keeps its name.`,
 	f.StringVar(&description, "description", "", "new description (skips the form)")
 
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		// Changed and not "non-empty": --description "" clears the field. On the
-		// issue menu's parent command, which lacks both flags, it reads false.
+		// Changed and not "non-empty": --description "" clears the field.
 		var flags editFlags
 		if cmd.Flags().Changed("title") {
 			flags.title = &title

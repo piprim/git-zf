@@ -28,10 +28,19 @@ import (
 
 type Branch struct {
 	appConfig *config.AppConfig
+	// startPrompter asks what `branch new` asks; the tests of the command
+	// script it.
+	startPrompter issueflow.StartPrompter
+	// mergePrompter builds the prompter of `branch merge`, likewise.
+	mergePrompter func(*git.Client, *config.AppConfig) MergePrompter
 }
 
 func New(appConfig *config.AppConfig) Branch {
-	return Branch{appConfig: appConfig}
+	return Branch{
+		appConfig:     appConfig,
+		startPrompter: issueflow.NewHuhStartPrompter(),
+		mergePrompter: func(c *git.Client, cfg *config.AppConfig) MergePrompter { return newHuhMergePrompter(c, cfg) },
+	}
 }
 
 type listFlags struct {
@@ -159,7 +168,7 @@ func (b Branch) runTable(cmd *cobra.Command, statuses []string) error {
 	d = tableDeps{
 		client: c, cfg: b.appConfig, remote: remote, stdout: os.Stdout, stderr: os.Stderr,
 		pr: func(ctx context.Context, name string) error {
-			pd, err := b.prDepsFor(cmd, c)
+			pd, err := b.prDepsFor(c, cmdutil.PushFlags{}, false)
 			if err != nil {
 				return err
 			}
@@ -171,7 +180,8 @@ func (b Branch) runTable(cmd *cobra.Command, statuses []string) error {
 			return logcmd.RunLog(ctx, c, b.appConfig.Log, ref, term.IsTerminal(int(os.Stdout.Fd())))
 		},
 		closeIssue: func(ctx context.Context, slug, name string) error {
-			return issuecmd.CloseIssue(ctx, cmd, b.appConfig, slug, name)
+			// Its own streams: the close spins on them, and c holds another.
+			return issuecmd.CloseIssue(ctx, cmdutil.IOForCmd(cmd), b.appConfig, slug, name)
 		},
 		track: func(ctx context.Context, name string) error {
 			return trackBranch(ctx, d, issueflow.NewHuhStartPrompter(), name)
@@ -185,7 +195,9 @@ func (b Branch) runTable(cmd *cobra.Command, statuses []string) error {
 				return errors.New("checkout a branch before merging into it (HEAD is detached)")
 			}
 
-			return runMergeSource(ctx, b.mergeDepsFor(cmd, c), newHuhMergePrompter(c, b.appConfig), target, source)
+			md := b.mergeDepsFor(c, cmdutil.PushFlags{})
+
+			return runMergeSource(ctx, md, b.mergePrompter(c, b.appConfig), target, source)
 		},
 		prune: func(ctx context.Context) error {
 			return runPrune(ctx, os.Stdout, c, &huhPrunePrompter{}, pruneFlags{})
@@ -265,29 +277,31 @@ is a ticket, use git zf issue start instead. --variant creates a parallel
 branch on an issue that already has one.`,
 	}
 
-	cmd.Flags().String("variant", "",
+	var variant string
+	cmd.Flags().StringVar(&variant, "variant", "",
 		"create a parallel branch for the same issue (e.g. --variant=spike)")
 
-	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		// StringFlag, not GetString: the branch menu runs this with the root
-		// command, which defines no --variant flag.
-		return b.newRunE(cmd, cmdutil.StringFlag(cmd, "variant"))
-	}
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error { return b.newRunE(cmd, variant) }
 
 	return cmd
 }
 
 // newRunE delegates to RunIssueStart offline: the picker lists the branches
 // and the repo issues, never the tracker.
-// variant carries the --variant flag value, "" when run from the branch menu.
+// variant carries the --variant flag value, "" when run from a menu or the
+// table.
 func (b Branch) newRunE(cmd *cobra.Command, variant string) error {
+	c, err := cmdutil.NewClientForCmd(cmd, b.appConfig)
+	if err != nil {
+		return fmt.Errorf("build start deps: %w", err)
+	}
 	flags := issue.IssueStartFlags{Tracker: false, Variant: variant}
-	deps, err := issueflow.BuildStartDeps(cmd, b.appConfig, flags)
+	deps, err := issueflow.BuildStartDeps(c, b.appConfig, flags)
 	if err != nil {
 		return fmt.Errorf("build start deps: %w", err)
 	}
 
-	if err := issueflow.RunIssueStart(cmd.Context(), deps, issueflow.NewHuhStartPrompter()); err != nil {
+	if err := issueflow.RunIssueStart(cmd.Context(), deps, b.startPrompter); err != nil {
 		return fmt.Errorf("run issue start: %w", err)
 	}
 

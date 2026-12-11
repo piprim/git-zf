@@ -75,12 +75,15 @@ push of a feature branch the forge may be offered a pull request.`
 	f.BoolVarP(&opts.Signoff, "signoff", "s", false, "add Signed-off-by trailer to the commit message")
 	f.BoolVar(&opts.AllowEmpty, "allow-empty", false, "allow a commit with no changes")
 	f.StringVar(&opts.Author, "author", "", `override commit author as "Name <email>"`)
-	f.String("issue", "",
+	var in commitInput
+	f.StringVar(&in.issue, "issue", "",
 		`refer this commit and the next ones on the current branch to an issue; "" forgets it`)
-	pushflow.AddFlags(cmd)
+	cmdutil.AddPushFlags(cmd, &in.push)
 
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		return c.runE(cmd, commitOptions(cmd, opts))
+		in.issueGiven = cmd.Flags().Changed("issue")
+
+		return c.runE(cmd, commitOptions(cmd, opts), in)
 	}
 
 	return cmd
@@ -98,13 +101,21 @@ func commitOptions(cmd *cobra.Command, opts tui.CommitOption) tui.CommitOption {
 	return opts
 }
 
-func (c Commit) runE(cmd *cobra.Command, flags tui.CommitOption) error {
+// commitInput is what the commit command's own flags hold beside the commit
+// options.
+type commitInput struct {
+	push       cmdutil.PushFlags
+	issueGiven bool   // --issue was passed, even empty
+	issue      string // its raw value
+}
+
+func (c Commit) runE(cmd *cobra.Command, flags tui.CommitOption, in commitInput) error {
 	client, err := cmdutil.NewClientForCmd(cmd, c.appConfig)
 	if err != nil {
 		return err
 	}
 
-	issueOpt, err := checkIssueFlag(cmd.Context(), cmd, client)
+	issueOpt, err := checkIssueFlag(cmd.Context(), client, in.issueGiven, in.issue)
 	if err != nil {
 		return err
 	}
@@ -158,7 +169,7 @@ func (c Commit) runE(cmd *cobra.Command, flags tui.CommitOption) error {
 		return fmt.Errorf("failed to commit: %w", err)
 	}
 
-	return proposeCommitPush(cmd, client, c.appConfig)
+	return proposeCommitPush(cmd, client, c.appConfig, in.push)
 }
 
 // issueFlag is what --issue asks for on the current branch. The zero value
@@ -169,16 +180,14 @@ type issueFlag struct {
 	id     string
 }
 
-// checkIssueFlag reads --issue and refuses it when it cannot apply: not on a
+// checkIssueFlag takes --issue (given or not, and its raw value) and refuses
+// it when it cannot apply: not on a
 // branch, an ID that cannot be one, or a branch that already belongs to an
 // issue. It writes nothing: store does, once the form is submitted. Unlike
 // the hint it does not swallow errors: an unreadable HEAD or branch chain is
 // returned, not read as "no issue".
-//
-// A command that does not define the flag (RunE run from the home screen)
-// gives the zero issueFlag.
-func checkIssueFlag(ctx context.Context, cmd *cobra.Command, c *git.Client) (issueFlag, error) {
-	if !cmd.Flags().Changed("issue") {
+func checkIssueFlag(ctx context.Context, c *git.Client, given bool, raw string) (issueFlag, error) {
+	if !given {
 		return issueFlag{}, nil
 	}
 
@@ -191,7 +200,6 @@ func checkIssueFlag(ctx context.Context, cmd *cobra.Command, c *git.Client) (iss
 	}
 
 	// "Forget" is the raw empty value alone: "#" is a missing ID.
-	raw := cmdutil.StringFlag(cmd, "issue")
 	id := strings.TrimPrefix(raw, "#")
 	if raw != "" && (id == "" || strings.HasPrefix(id, "#") || strings.HasPrefix(id, "-") || !issueflow.ValidID(id)) {
 		return issueFlag{}, fmt.Errorf(
@@ -244,9 +252,8 @@ func (f issueFlag) store(ctx context.Context, c *git.Client) error {
 
 // proposeCommitPush offers to push the current branch after a successful commit,
 // enriched (on a git-zf issue branch) with a merge-vs-parent preview.
-func proposeCommitPush(cmd *cobra.Command, client *git.Client, cfg *config.AppConfig) error {
-	push, noPush := pushflow.ReadFlags(cmd)
-	skip, auto, err := pushflow.ResolveFlags(push, noPush, cfg.Push.Propose)
+func proposeCommitPush(cmd *cobra.Command, client *git.Client, cfg *config.AppConfig, pf cmdutil.PushFlags) error {
+	skip, auto, err := pushflow.ResolveFlags(pf.Push, pf.NoPush, cfg.Push.Propose)
 	if err != nil {
 		return err
 	}

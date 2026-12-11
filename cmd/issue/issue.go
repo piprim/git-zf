@@ -3,15 +3,22 @@ package issue
 import (
 	"github.com/piprim/git-zf/cmd/review"
 	"github.com/piprim/git-zf/config"
+	"github.com/piprim/git-zf/git"
 	"github.com/spf13/cobra"
 )
 
 type Issue struct {
 	appConfig *config.AppConfig
+	// closePrompter builds the prompter of `issue close`; the tests of the
+	// command script it.
+	closePrompter func(*git.Client, *config.AppConfig) ClosePrompter
 }
 
 func New(appConfig *config.AppConfig) Issue {
-	return Issue{appConfig: appConfig}
+	return Issue{
+		appConfig:     appConfig,
+		closePrompter: func(c *git.Client, cfg *config.AppConfig) ClosePrompter { return newHuhPrompter(c, cfg) },
+	}
 }
 
 func (i Issue) GetRootCmd() *cobra.Command {

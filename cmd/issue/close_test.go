@@ -4,7 +4,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/piprim/git-zf/cmd/cmdutil"
 	"github.com/piprim/git-zf/config"
 )
 
@@ -77,21 +76,6 @@ func TestCloseCmd_Flags(t *testing.T) {
 	t.Run("close subcommand still defines --base", func(t *testing.T) {
 		if closeSub.Flags().Lookup("base") == nil {
 			t.Fatal("close subcommand lost its --base flag")
-		}
-	})
-
-	t.Run("--base set on the close subcommand is still read", func(t *testing.T) {
-		if err := closeSub.Flags().Set("base", "develop"); err != nil {
-			t.Fatalf("set --base: %v", err)
-		}
-		if got := cmdutil.StringFlag(closeSub, "base"); got != "develop" {
-			t.Errorf("StringFlag = %q, want %q", got, "develop")
-		}
-	})
-
-	t.Run("a command without --base reads as empty", func(t *testing.T) {
-		if got := cmdutil.StringFlag(root, "base"); got != "" {
-			t.Errorf("StringFlag = %q, want empty", got)
 		}
 	})
 }

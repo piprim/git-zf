@@ -31,7 +31,7 @@ Review the code there. You may commit fixes on the branch and push them.
 When you are done, run git zf review approve or git zf review reject.`,
 		Args: cobra.NoArgs,
 		RunE: withDeps(r.appConfig, func(ctx context.Context, deps reviewDeps) error {
-			return runReviewStartInteractive(ctx, deps, &huhReviewPrompter{})
+			return runReviewStartInteractive(ctx, deps, r.prompter)
 		}),
 	}
 }

@@ -35,14 +35,15 @@ type reviewDeps struct {
 	pushConfirm  pushflow.ConfirmFunc
 }
 
-func buildReviewDeps(ctx context.Context, cmd *cobra.Command, cfg *config.AppConfig) (reviewDeps, error) {
+// buildReviewDeps is the production reviewDeps of a review subcommand. The
+// push flags stay false: request, approve and reject set theirs.
+func buildReviewDeps(cmd *cobra.Command, cfg *config.AppConfig) (reviewDeps, error) {
 	client, err := cmdutil.NewClientForCmd(cmd, cfg)
 	if err != nil {
 		return reviewDeps{}, err
 	}
 
 	deps := newReviewDeps(client, cfg)
-	deps.push, deps.noPush = pushflow.ReadFlags(cmd)
 	deps.pushConfirm = pushflow.NewHuhConfirm()
 
 	return deps, nil
@@ -72,13 +73,12 @@ func withDeps(
 	cfg *config.AppConfig, fn func(ctx context.Context, deps reviewDeps) error,
 ) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, _ []string) error {
-		ctx := cmd.Context()
-
-		deps, err := buildReviewDeps(ctx, cmd, cfg)
+		deps, err := buildReviewDeps(cmd, cfg)
 		if err != nil {
 			return err
 		}
-		return fn(ctx, deps)
+
+		return fn(cmd.Context(), deps)
 	}
 }
 

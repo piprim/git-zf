@@ -19,7 +19,7 @@ parent branch (<remote>/<parent>) is merged into it. A conflict is aborted
 and reported.`,
 		Args: cobra.NoArgs,
 		RunE: withDeps(r.appConfig, func(ctx context.Context, deps reviewDeps) error {
-			return runReviewSyncInteractive(ctx, deps, &huhReviewPrompter{})
+			return runReviewSyncInteractive(ctx, deps, r.prompter)
 		}),
 	}
 }

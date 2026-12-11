@@ -10,7 +10,6 @@ import (
 
 	"github.com/piprim/git-zf/git"
 	"github.com/piprim/git-zf/internal/pkg"
-	"github.com/spf13/cobra"
 )
 
 // Pusher is the slice of *git.Client the proposal step needs.
@@ -152,25 +151,4 @@ func ResolveFlags(push, noPush, propose bool) (skip, autoConfirm bool, err error
 	}
 
 	return false, push, nil
-}
-
-// AddFlags registers --push and --no-push on cmd. Call from each command that
-// offers the push proposal.
-func AddFlags(cmd *cobra.Command) {
-	cmd.Flags().Bool("push", false, "push the resulting branch to the remote after the action (skips the prompt)")
-	cmd.Flags().Bool("no-push", false, "skip the post-action push proposal")
-}
-
-// ReadFlags reads --push/--no-push from cmd. Missing flags read as false, so it
-// is safe to call from a shared deps builder used by commands that did not add
-// the flags. Mutual exclusion is enforced later by ResolveFlags.
-func ReadFlags(cmd *cobra.Command) (push, noPush bool) {
-	if cmd.Flags().Lookup("push") != nil {
-		push, _ = cmd.Flags().GetBool("push")
-	}
-	if cmd.Flags().Lookup("no-push") != nil {
-		noPush, _ = cmd.Flags().GetBool("no-push")
-	}
-
-	return push, noPush
 }

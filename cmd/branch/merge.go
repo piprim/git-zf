@@ -18,6 +18,7 @@ import (
 )
 
 func (b Branch) mergeCmd() *cobra.Command {
+	var pf cmdutil.PushFlags
 	cmd := &cobra.Command{
 		Use:   "merge",
 		Short: "Merge a branch into the current branch",
@@ -29,14 +30,14 @@ naming convention. Issue branches are refused — use ` + "`git zf issue close`"
 The remote is fetched first. When it does not answer nothing is merged,
 whatever the strategy. A source whose remote branch holds commits the local
 one lacks is refused too: take them, then run the merge again.`,
-		RunE: b.mergeRunE,
+		RunE: func(cmd *cobra.Command, _ []string) error { return b.mergeRunE(cmd, pf) },
 	}
-	pushflow.AddFlags(cmd)
+	cmdutil.AddPushFlags(cmd, &pf)
 
 	return cmd
 }
 
-func (b Branch) mergeRunE(cmd *cobra.Command, _ []string) error {
+func (b Branch) mergeRunE(cmd *cobra.Command, pf cmdutil.PushFlags) error {
 	ctx := cmd.Context()
 
 	c, err := cmdutil.NewClientForCmd(cmd, b.appConfig)
@@ -44,16 +45,15 @@ func (b Branch) mergeRunE(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	return runMerge(ctx, b.mergeDepsFor(cmd, c), newHuhMergePrompter(c, b.appConfig))
+	return runMerge(ctx, b.mergeDepsFor(c, pf), b.mergePrompter(c, b.appConfig))
 }
 
-// mergeDepsFor is the production mergeDeps of cmd, which may be the branch
-// root command (the table runs merge with it): the flags are read tolerantly.
-func (b Branch) mergeDepsFor(cmd *cobra.Command, c *git.Client) mergeDeps {
-	push, noPush := pushflow.ReadFlags(cmd)
+// mergeDepsFor is the production mergeDeps: pf holds the push flags of
+// `branch merge`, and is the zero value for the table.
+func (b Branch) mergeDepsFor(c *git.Client, pf cmdutil.PushFlags) mergeDeps {
 	d := mergeDeps{
 		client: c, cfg: b.appConfig,
-		push: push, noPush: noPush, pushConfirm: pushflow.NewHuhConfirm(),
+		push: pf.Push, noPush: pf.NoPush, pushConfirm: pushflow.NewHuhConfirm(),
 	}
 	if b.appConfig.IssueTracker.Type != "" {
 		t, err := tracker.New(b.appConfig.IssueTracker)

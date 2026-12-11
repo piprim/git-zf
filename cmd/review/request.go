@@ -6,13 +6,14 @@ import (
 	"fmt"
 
 	"github.com/piprim/git-zf/branch"
+	"github.com/piprim/git-zf/cmd/cmdutil"
 	"github.com/piprim/git-zf/cmd/issueflow"
-	"github.com/piprim/git-zf/cmd/pushflow"
 	reviewpkg "github.com/piprim/git-zf/review"
 	"github.com/spf13/cobra"
 )
 
 func (r Review) getRequestCmd() *cobra.Command {
+	var pf cmdutil.PushFlags
 	cmd := &cobra.Command{
 		Use:   "request",
 		Short: "Submit an issue branch for code review",
@@ -29,10 +30,13 @@ The review record is pushed (--push / --no-push skip the proposal), and when
 the issue came from a tracker a status update is proposed.`,
 		Args: cobra.NoArgs,
 		RunE: withDeps(r.appConfig, func(ctx context.Context, deps reviewDeps) error {
-			return runReviewRequestInteractive(ctx, deps, &huhReviewPrompter{})
+			deps.push, deps.noPush = pf.Push, pf.NoPush
+
+			return runReviewRequestInteractive(ctx, deps, r.prompter)
 		}),
 	}
-	pushflow.AddFlags(cmd)
+	cmdutil.AddPushFlags(cmd, &pf)
+
 	return cmd
 }
 
