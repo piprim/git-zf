@@ -120,6 +120,44 @@ linters:
               desc: logging is allowed only by log/slog
             - pkg: github.com/uber-go/zap
               desc: logging is allowed only by log/slog
+        # The import rules of cmd/ (see "Architecture" in CLAUDE.md). The globs
+        # cover the packages directly under cmd/; a new flow package joins the
+        # two allow lists.
+        command-packages:
+          list-mode: lax
+          files:
+            - "**/cmd/*/*.go"
+            - "!**/cmd/*flow/*.go"
+            - "!**/cmd/cmdutil/*.go"
+          allow:
+            - github.com/piprim/git-zf/cmd/cmdutil
+            - github.com/piprim/git-zf/cmd/issueflow
+            - github.com/piprim/git-zf/cmd/mergeflow
+            - github.com/piprim/git-zf/cmd/pushflow
+          deny:
+            - pkg: github.com/piprim/git-zf/cmd
+              desc: a command package imports flow packages and cmd/cmdutil, never another command package
+        flow-packages:
+          list-mode: lax
+          files:
+            - "**/cmd/*flow/*.go"
+          allow:
+            - github.com/piprim/git-zf/cmd/issueflow
+            - github.com/piprim/git-zf/cmd/mergeflow
+            - github.com/piprim/git-zf/cmd/pushflow
+          deny:
+            - pkg: github.com/piprim/git-zf/cmd
+              desc: a flow package imports no command package and not cmd/cmdutil
+            - pkg: github.com/spf13/cobra
+              desc: a flow package knows no Cobra
+            - pkg: github.com/spf13/pflag
+              desc: a flow package knows no flag set
+        cmdutil-leaf:
+          files:
+            - "**/cmd/cmdutil/*.go"
+          deny:
+            - pkg: github.com/piprim/git-zf/cmd
+              desc: cmd/cmdutil imports nothing under cmd/
     dupl:
       threshold: 100
     funlen:

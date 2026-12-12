@@ -70,6 +70,7 @@ To exercise just the start-flow tests:
 
     mise exec -- go test ./cmd/issue/... -run "^TestRunIssueStart_|^TestStartRow_|^TestStartID_|^TestStartCmd_" -v
 
+`issueflow.BuildStartDeps` takes the client its command opened.
 `IssueStartFlags.Tracker` is false for `branch new`, which never asks the
 tracker, and true for `issue start` and `issue list`. When adding a toggle, confirm or picker form, extend
 `StartPrompter` and add a matching E2E test alongside the existing
@@ -352,11 +353,12 @@ binary reads such a request as naming no branch and falls back to the issue's
 tracked one. `issue close` needs nothing for such a branch (its candidates and
 its gate come from the chains); `branch merge` refuses one tracked in progress
 (`fetchForMerge` fetches the branch chains for that: the name does not say it)
-and `PullRequestDraftFor` prefills from its record only then; a sub-issue
-started from one records it as its parent (`resolveParentSlug`).
+and `issueflow.PullRequestDraftFor` prefills from its record only then; a
+sub-issue started from one records it as its parent (`resolveParentSlug`).
 
     mise exec -- go test ./cmd/issue/... -run "^TestClose_PlainNamedBranch" -v
-    mise exec -- go test ./cmd/branch/... -run "^TestRunMerge_RefusesIssueBranchSource|^TestPullRequestDraftFor" -v
+    mise exec -- go test ./cmd/branch/... -run "^TestRunMerge_RefusesIssueBranchSource" -v
+    mise exec -- go test ./cmd/issueflow/... -run "^TestPullRequestDraftFor" -v
 
 `review cancel` closes an open review without a decision
 (`issueflow.CloseReview`, the one step that closes a review outside a merge).
@@ -462,9 +464,9 @@ and the log close on q, and on Esc once nothing is left to dismiss (an armed
 `git zf review` opens an action menu built on `cmdutil.RunMenu`
 (`cmd/cmdutil/menu.go`): it takes the parent command, a title, the ordered
 subcommands to offer, and a `MenuPrompter`, and shows the menu again after
-each action until Esc. The picked subcommand's `RunE` runs with the *parent*
-command (cobra v1.1.3 has no `SetContext`), so it sees its flags as unset and
-runs interactively; `cmdutil.RunSub`, which the home screen shares, ignores a
+each action until Esc. The picked subcommand runs as itself (`sub.RunE(sub,
+nil)` after `SetContext`): its flags are at their defaults, so it runs
+interactively; `cmdutil.RunSub`, which the home screen shares, ignores a
 form left with Esc and prints any other error as `error: <name>: <err>`. No
 TTY on stdin → the group's help is printed.
 
@@ -492,8 +494,12 @@ key, add its `IssuePick`, its case in `updateNormal` and in `listAction`. The
 forms a key opens are built with `tui.Form`, never `huh.NewForm`: esc aborts
 them (huh's default is ctrl+c alone) and `listAction` reopens the table on
 `huh.ErrUserAborted`, `s` included. A
-subcommand offered by a menu reads its string flags with `cmdutil.StringFlag`,
-never `cmd.Flags().GetString`: the parent command does not define them.
+command binds its flags to variables where it defines them (`StringVar`,
+`BoolVar`, `cmdutil.AddPushFlags`), never reads one by name: each bound flag
+has a test that runs the real command (`Test*Cmd_*Flag*`, through a prompter
+field of the group such as `Review.prompter` when a form is in the way).
+
+    mise exec -- go test ./cmd/... -run "Cmd_.*Flag|TestPrCmd_YesRefused|TestReviewCmd_Track" -v
 
 ### Testing the branch table
 
@@ -507,8 +513,11 @@ row is `actionMergeInto`: `mergeInto` asks the target with
 runs the entry with the terminal free, as `listAction` does for the issue
 table. After an action `runBranchTable` calls `tui.DiscardInput`
 (`tui/discard_linux.go`, `TestDiscardInput`): the keys typed while the action
-had the terminal are dropped before the table reopens. The actions of other packages are injected through `tableDeps` funcs; a
-nil func removes its entry. A record in
+had the terminal are dropped before the table reopens. The actions of other
+command groups are lent by the root: `branch.Actions` (`CloseIssue`, `Log`),
+filled by `branchActions` in `cmd/root.go` and wired by `tableDepsFor`
+(`cmd/branch/actions.go`) into `tableDeps` funcs; a nil func removes its
+entry, and each close gets its own streams (`cmdutil.IOForCmd`). A record in
 progress whose branch is nowhere in the clone is a `NoBranch` row (marked
 `∅`, abandon alone): the table shows every branch the home screen counts. A remote-only row
 recorded in progress is listed without `R` and offers abandon; `D` on a
@@ -525,14 +534,18 @@ rename would leave the old name there; it asks the remote by exact name with
 remote-tracking ref is tracked in place and any other is refused: `onRemote`). The form opens with the leading issue
 ID of the name (`issueflow.ExtractIssueID`), and an ID holding `/`, `@` or a
 space is refused before anything is written. A name already bound opens no
-form (in progress: nothing; closed: reopened). `review track` calls it for the
-current branch when stdin is a terminal (`runTrack` with a nil prompter keeps
-the naming error). A detached HEAD (the branch name `HEAD`) is refused by both
+form (in progress: nothing; closed: reopened). `issueflow.Track` is the one
+entry of `t` in the table and of `review track` (registered by the root under
+`issue` and `branch` too): a git-zf name is recorded for its issue, any other
+goes to `TrackPlain`, or is `ErrNotTrackable` without a prompter (`runTrack`
+with a nil prompter, no terminal on stdin, words it as the naming error). A detached HEAD (the branch name `HEAD`) is refused by both
 before anything is asked (`TestReviewTrack_DetachedHead`).
 
     mise exec -- go test ./branch/... -run "TestTableRows" -v
     mise exec -- go test ./tui/... -run "TestBranchTable_|TestRelativeTime" -v
-    mise exec -- go test ./cmd/branch/... -run "^TestMenuEntriesFor|^TestKeyActions|^TestOffersKey|^TestRunBranchAction|^TestRunMenu|^TestRunKey|^TestRunBranchTable_|^TestTrackPlain" -v
+    mise exec -- go test ./cmd/branch/... -run "^TestMenuEntriesFor|^TestKeyActions|^TestOffersKey|^TestRunBranchAction|^TestRunMenu|^TestRunKey|^TestRunBranchTable_|^TestTrackPlain|^TestTableDepsFor" -v
+    mise exec -- go test ./cmd/ -run "^TestBranchActions|^TestGetRootCmd_LendsBranchActions|^TestTrackCmd_ThreeGroups" -v
+    mise exec -- go test ./cmd/issueflow/... -run "^TestTrack$" -v
     mise exec -- go test ./cmd/review/... -run "^TestReviewTrack_(PlainBranch|DetachedHead)" -v
     mise exec -- go test ./cmd/issue/... -run "^TestClose_ByBranchName" -v
     mise exec -- go test ./cmd/log/... -run "TestRunLog_Branch|TestWithoutAllRefs" -v
@@ -568,8 +581,9 @@ On GitHub and Forgejo the tracker is also the forge: `tracker.PullRequests`
 (`tracker/tracker.go`, discovered with `tracker.PullRequestsOf`) finds, opens
 and merges a pull request. `git zf commit` offers one after a push of a
 feature branch (one yes/no question, `pushflow.PullRequestOffer`), `git zf
-branch pr [branch]` opens one with an editable form (`cmd/branch/pr.go`,
-`OpenPullRequest` is the shared step), and `issue close` / `branch merge`
+branch pr [branch]` opens one with an editable form (`cmd/branch/pr.go`;
+`issueflow.OpenPullRequest` is the shared step, with `PullRequestDraftFor`
+and the two forms in `cmd/issueflow/pullrequest.go`), and `issue close` / `branch merge`
 merge a branch that has an open pull request on the forge
 (`mergeflow.ForgeMerge`): strategy picker and confirm as today, then the
 forge merges and the local base is fast-forwarded. The branch must be at the
@@ -579,7 +593,8 @@ it in `struct{ tracker.Tracker }{fake}` for a tracker without the capability.
 
     mise exec -- go test ./tracker/... -run "PullRequest" -v
     mise exec -- go test ./cmd/pushflow/... -run "PullRequest" -v
-    mise exec -- go test ./cmd/branch/... -run "^TestRunPr_|^TestPrCmd|^TestOpenPullRequest|^TestPullRequestDraftFor|^TestRunMerge_PullRequest" -v
+    mise exec -- go test ./cmd/branch/... -run "^TestRunPr_|^TestPrCmd|^TestRunMerge_PullRequest" -v
+    mise exec -- go test ./cmd/issueflow/... -run "TestOpenPullRequest|TestPullRequestDraftFor" -v
     mise exec -- go test ./cmd/commit/... -run "TestPullRequestOffer|TestForgeOf" -v
     mise exec -- go test ./cmd/mergeflow/... -run "TestRun_Forge|TestMethodOf" -v
     mise exec -- go test ./cmd/issueflow/... -run "TestCheckPushed|TestForgePullRequest" -v
@@ -762,7 +777,13 @@ never split. What only a terminal shows is checked by hand:
 
 Main packages under `github.com/piprim/git-zf`:
 
-- **`cmd/`** — Cobra CLI entry point. `root.go` wires config loading (Viper) and the other commands.
+- **`cmd/`** — the Cobra CLI, under four rules:
+  - Package `cmd` is the composition root: the only one that knows every command group. It builds them, lends one group what it opens in another (`branchActions`), and runs the home screen.
+  - A command package (`cmd/branch`, `cmd/commit`, `cmd/issue`, `cmd/log`, `cmd/review`, the setup ones) holds its group's commands and screens. It imports flow packages and `cmd/cmdutil`, never another command package.
+  - A flow package (`cmd/issueflow`, `cmd/mergeflow`, `cmd/pushflow`) holds behaviour more than one group uses. It imports no command package, not `cmd/cmdutil`, and neither Cobra nor pflag.
+  - A `*cobra.Command` never leaves its package, and a flag is bound where it is defined.
+
+  `cmd/cmdutil` is a leaf: it imports nothing under `cmd/`. `depguard` enforces the imports for production code (`command-packages`, `flow-packages`, `cmdutil-leaf` in `.golangci.yml`): a new flow package is added to the two `allow` lists, and the globs cover the packages directly under `cmd/`, so one nested deeper (`cmd/branch/x`) needs its own glob.
 - **`tui/`** — TUI form logic using `github.com/charmbracelet/huh`.
 - **`git/`** — Thin wrappers around `go-git` and the git CLI, including the commit-chain plumbing (`chain_ref.go`).
 - **`branch/`**, **`issue/`**, **`review/`** — what git-zf records in the repository, one chain family each under `refs/zf/`: a pure fold (`record.go`) and the git glue (`repo.go`). There is no database.

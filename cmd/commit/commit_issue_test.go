@@ -734,8 +734,8 @@ func issueTestConfig() *config.AppConfig {
 }
 
 // runCommit runs `git zf commit args...` in dir with a form that records what
-// it receives and then plays form. With a parent, RunE runs with that command
-// instead, as from the home screen.
+// it receives and then plays form. With a parent, the command runs as itself
+// with the parent's context and no flag parsed, as from the home screen.
 func runCommit(t *testing.T, dir string, form formPlay, parent *cobra.Command, args ...string) commitRun {
 	t.Helper()
 	t.Chdir(dir)
