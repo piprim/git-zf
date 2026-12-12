@@ -311,10 +311,8 @@ func TestTrackPlain(t *testing.T) {
 		rig := newTableRig(t)
 		rig.createGitBranch(t, "9@feat@thing")
 		p := &scriptedTrackPrompter{Issue: typed}
-		d := rig.deps()
-		d.cfg = trackCfg()
-		if err := trackBranch(t.Context(), *d, p, "9@feat@thing"); err != nil {
-			t.Fatalf("trackBranch: %v", err)
+		if err := issueflow.Track(t.Context(), rig.client, trackCfg(), p, "9@feat@thing"); err != nil {
+			t.Fatalf("Track: %v", err)
 		}
 		if p.Opened || rig.statusOf(t, "9@feat@thing") != branch.StatusInProgress {
 			t.Errorf("opened = %v, status = %q", p.Opened, rig.statusOf(t, "9@feat@thing"))

@@ -37,7 +37,7 @@ func TestTrack_Developer_ReplacesALegacyBlob(t *testing.T) {
 		`{"issue_slug":"X.2","branch_name":"X.2@feat@part-two","parent_slug":"X","tracker_type":"redmine"}`)
 	mustRunGit(t, rig.dir, "checkout", "-q", "-b", "X.2@feat@part-two")
 
-	err := runTrack(ctx, rig.deps(), nil)
+	err := runTrack(ctx, rig.client, rig.cfg, nil)
 
 	t.Run("track succeeds", func(t *testing.T) {
 		if err != nil {
@@ -130,7 +130,7 @@ func TestTrack_Developer_ReopensAClosedBranch(t *testing.T) {
 	}
 	mustRunGit(t, rig.dir, "checkout", "-q", "77@feat@my-feature")
 
-	err := runTrack(ctx, rig.deps(), nil)
+	err := runTrack(ctx, rig.client, rig.cfg, nil)
 
 	t.Run("track succeeds", func(t *testing.T) {
 		if err != nil {
@@ -164,7 +164,7 @@ func TestTrack_Developer_LeavesAMergedBranch(t *testing.T) {
 	}
 	mustRunGit(t, rig.dir, "checkout", "-q", "77@feat@my-feature")
 
-	if err := runTrack(ctx, rig.deps(), nil); err != nil {
+	if err := runTrack(ctx, rig.client, rig.cfg, nil); err != nil {
 		t.Fatalf("runTrack: %v", err)
 	}
 

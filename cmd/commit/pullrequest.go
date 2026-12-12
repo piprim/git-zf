@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	branchcmd "github.com/piprim/git-zf/cmd/branch"
+	"github.com/piprim/git-zf/cmd/issueflow"
 	"github.com/piprim/git-zf/cmd/pushflow"
 	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/git"
@@ -35,7 +35,7 @@ func forgeOf(cfg *config.AppConfig, errOut io.Writer) tracker.PullRequests {
 // does nothing when it cannot be built. Open prefills from the branch chain
 // and asks form, one yes/no question in production.
 func pullRequestOffer(
-	client *git.Client, cfg *config.AppConfig, branchName string, form branchcmd.PullRequestForm,
+	client *git.Client, cfg *config.AppConfig, branchName string, form issueflow.PullRequestForm,
 ) *pushflow.PullRequestOffer {
 	if cfg.IssueTracker.Type == "" {
 		return nil
@@ -53,8 +53,8 @@ func pullRequestOffer(
 		if forge == nil {
 			return nil
 		}
-		draft := branchcmd.PullRequestDraftFor(ctx, client, cfg, branchName)
+		draft := issueflow.PullRequestDraftFor(ctx, client, cfg, branchName)
 
-		return branchcmd.OpenPullRequest(ctx, client.IO().Out, forge, branchName, draft, form)
+		return issueflow.OpenPullRequest(ctx, client.IO().Out, forge, branchName, draft, form)
 	}}
 }

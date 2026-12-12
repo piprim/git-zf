@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	branchcmd "github.com/piprim/git-zf/cmd/branch"
+	"github.com/piprim/git-zf/cmd/issueflow"
 	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/git"
 	"github.com/piprim/git-zf/internal/pkg"
@@ -53,7 +53,7 @@ func newOfferRepo(t *testing.T) *git.Client {
 	return c
 }
 
-func yesForm(context.Context, string, *branchcmd.PullRequestDraft) (bool, error) { return true, nil }
+func yesForm(context.Context, string, *issueflow.PullRequestDraft) (bool, error) { return true, nil }
 
 func TestPullRequestOffer(t *testing.T) {
 	newCfg := func(typ string) *config.AppConfig {

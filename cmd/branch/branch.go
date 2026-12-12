@@ -164,8 +164,7 @@ func (b Branch) runTable(cmd *cobra.Command, statuses []string) error {
 	for _, ct := range b.appConfig.CommitTypes {
 		opts.Types = append(opts.Types, ct.Name)
 	}
-	var d tableDeps
-	d = tableDeps{
+	d := tableDeps{
 		client: c, cfg: b.appConfig, remote: remote, stdout: os.Stdout, stderr: os.Stderr,
 		pr: func(ctx context.Context, name string) error {
 			pd, err := b.prDepsFor(c, cmdutil.PushFlags{}, false)
@@ -184,7 +183,7 @@ func (b Branch) runTable(cmd *cobra.Command, statuses []string) error {
 			return issuecmd.CloseIssue(ctx, cmdutil.IOForCmd(cmd), b.appConfig, slug, name)
 		},
 		track: func(ctx context.Context, name string) error {
-			return trackBranch(ctx, d, issueflow.NewHuhStartPrompter(), name)
+			return issueflow.Track(ctx, c, b.appConfig, issueflow.NewHuhStartPrompter(), name)
 		},
 		merge: func(ctx context.Context, source SourceBranch) error {
 			target, err := c.CurrentBranch()

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/piprim/git-zf/branch"
+	"github.com/piprim/git-zf/cmd/cmdutil"
 	"github.com/piprim/git-zf/cmd/issueflow"
 	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/git"
@@ -35,22 +35,27 @@ otherwise it is renamed <ID>@<type>@<slug>.
   git zf review track
   git zf review request`,
 		Args: cobra.NoArgs,
-		RunE: withDeps(appConfig, func(ctx context.Context, deps reviewDeps) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			// track builds no tracker: the client alone.
+			c, err := cmdutil.NewClientForCmd(cmd, appConfig)
+			if err != nil {
+				return err //nolint:wrapcheck // cmdutil words it
+			}
 			// No terminal, no form: a free-named branch is refused.
 			var sp issueflow.StartPrompter
 			if term.IsTerminal(int(os.Stdin.Fd())) {
 				sp = issueflow.NewHuhStartPrompter()
 			}
 
-			return runTrack(ctx, deps, sp)
-		}),
+			return runTrack(cmd.Context(), c, appConfig, sp)
+		},
 	}
 }
 
 // runTrack tracks the current branch. sp answers the form a free-named branch
 // needs; nil (no terminal) refuses such a branch.
-func runTrack(ctx context.Context, deps reviewDeps, sp issueflow.StartPrompter) error {
-	currentBranch, err := deps.client.CurrentBranch()
+func runTrack(ctx context.Context, c *git.Client, cfg *config.AppConfig, sp issueflow.StartPrompter) error {
+	currentBranch, err := c.CurrentBranch()
 	if err != nil {
 		return fmt.Errorf("get current branch: %w", err)
 	}
@@ -60,73 +65,13 @@ func runTrack(ctx context.Context, deps reviewDeps, sp issueflow.StartPrompter) 
 		return errors.New("checkout a branch before tracking it (HEAD is detached)")
 	}
 
-	if err := trackBranch(ctx, deps, currentBranch); errors.Is(err, ErrNotTrackable) {
-		if sp != nil {
-			//nolint:wrapcheck // words it; huh.ErrUserAborted must stay detectable
-			return issueflow.TrackPlain(ctx, deps.client, deps.cfg, sp, currentBranch)
-		}
-
+	err = issueflow.Track(ctx, c, cfg, sp, currentBranch)
+	if errors.Is(err, issueflow.ErrNotTrackable) {
 		return fmt.Errorf(
 			"current branch %q does not match the git-zf naming convention\n"+
 				"(expected <ID>@<type>@<slug>)",
 			currentBranch)
-	} else if err != nil {
-		return err
 	}
 
-	return nil
-}
-
-// ErrNotTrackable is TrackBranch's answer for a name that is not
-// <id>@<type>@<slug>.
-var ErrNotTrackable = errors.New("branch name is not <id>@<type>@<slug>")
-
-// TrackBranch records name as review track does for the current branch: a
-// feature branch is recorded in progress (a closed one reopened), any other
-// name is ErrNotTrackable.
-func TrackBranch(ctx context.Context, cfg *config.AppConfig, client *git.Client, name string) error {
-	return trackBranch(ctx, newReviewDeps(client, cfg), name)
-}
-
-func trackBranch(ctx context.Context, deps reviewDeps, name string) error {
-	if b, err := branch.Parse(name); err == nil {
-		return runTrackDeveloper(ctx, deps, name, b)
-	}
-
-	return ErrNotTrackable
-}
-
-// runTrackDeveloper records a feature branch that was checked out with plain
-// git as an in-progress branch of its issue.
-func runTrackDeveloper(ctx context.Context, deps reviewDeps, branchName string, b *branch.Branch) error {
-	// Idempotency: check if already tracked. The chains are fetched first:
-	// another clone may have tracked or closed the branch. A closed branch is
-	// tracked again below: checking it out and running track is how its owner
-	// reopens a branch that a prune closed.
-	fetchBranchRefs(ctx, deps)
-	if _, e, err := branch.Find(ctx, deps.client, branchName); err != nil {
-		return fmt.Errorf("list branches: %w", err)
-	} else if e != nil && e.Status != branch.StatusClosed {
-		fmt.Fprintf(deps.client.IO().Out,
-			"Branch %q is already tracked (status: %s).\n", branchName, e.Status)
-
-		return nil
-	}
-
-	// The title is derived from the branch name. A ref in the old blob format
-	// is replaced, keeping its parent and tracker type.
-	op := &branch.Op{Branch: branchName, BranchType: b.Type(), Title: branch.TitleFromName(branchName)}
-	if err := branch.Start(ctx, deps.client, b.IssueID(), op); err != nil {
-		return fmt.Errorf("track branch: %w", err)
-	}
-	if err := branch.Push(ctx, deps.client, b.IssueID()); err != nil {
-		fmt.Fprintf(deps.client.IO().Err, "warning: push branch ref: %v\n", err)
-	}
-
-	fmt.Fprintf(deps.client.IO().Out,
-		"Branch %q is now tracked (issue %s, type %s).\n"+
-			"You can run 'git zf review request'\n",
-		branchName, b.IssueID(), b.Type())
-
-	return nil
+	return err //nolint:wrapcheck // issueflow words it; huh.ErrUserAborted must stay detectable
 }

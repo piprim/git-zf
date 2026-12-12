@@ -47,6 +47,60 @@ func ValidID(id string) bool {
 	return !strings.ContainsAny(id, "/@") && !strings.ContainsFunc(id, unicode.IsSpace)
 }
 
+// ErrNotTrackable is Track's answer for a name that is not
+// <id>@<type>@<slug> when it has no prompter.
+var ErrNotTrackable = errors.New("branch name is not <id>@<type>@<slug>")
+
+// Track records name as a branch in progress. A git-zf name is recorded for
+// its issue (a closed record is reopened); any other name goes to TrackPlain
+// when sp is not nil, and is ErrNotTrackable otherwise.
+func Track(ctx context.Context, c *git.Client, cfg *config.AppConfig, sp StartPrompter, name string) error {
+	if b, err := branch.Parse(name); err == nil {
+		return trackNamed(ctx, c, name, b)
+	}
+	if sp == nil {
+		return ErrNotTrackable
+	}
+
+	return TrackPlain(ctx, c, cfg, sp, name)
+}
+
+// trackNamed records a git-zf branch that was checked out with plain git as
+// an in-progress branch of its issue.
+func trackNamed(ctx context.Context, c *git.Client, branchName string, b *branch.Branch) error {
+	// Idempotency: check if already tracked. The chains are fetched first:
+	// another clone may have tracked or closed the branch. A closed branch is
+	// tracked again below: checking it out and running track is how its owner
+	// reopens a branch that a prune closed.
+	if err := branch.Fetch(ctx, c); err != nil {
+		fmt.Fprintf(c.IO().Err, "warning: fetch branch refs: %v\n", err)
+	}
+	if _, e, err := branch.Find(ctx, c, branchName); err != nil {
+		return fmt.Errorf("list branches: %w", err)
+	} else if e != nil && e.Status != branch.StatusClosed {
+		fmt.Fprintf(c.IO().Out, "Branch %q is already tracked (status: %s).\n", branchName, e.Status)
+
+		return nil
+	}
+
+	// The title is derived from the branch name. A ref in the old blob format
+	// is replaced, keeping its parent and tracker type.
+	op := &branch.Op{Branch: branchName, BranchType: b.Type(), Title: branch.TitleFromName(branchName)}
+	if err := branch.Start(ctx, c, b.IssueID(), op); err != nil {
+		return fmt.Errorf("track branch: %w", err)
+	}
+	if err := branch.Push(ctx, c, b.IssueID()); err != nil {
+		fmt.Fprintf(c.IO().Err, "warning: push branch ref: %v\n", err)
+	}
+
+	fmt.Fprintf(c.IO().Out,
+		"Branch %q is now tracked (issue %s, type %s).\n"+
+			"You can run 'git zf review request'\n",
+		branchName, b.IssueID(), b.Type())
+
+	return nil
+}
+
 // trackBound is TrackPlain for a name the entry e of st already binds: nothing
 // to do for a branch in progress, a closed one is reopened.
 func trackBound(ctx context.Context, c *git.Client, st *branch.State, e *branch.Entry) error {

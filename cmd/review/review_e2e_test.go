@@ -3,7 +3,6 @@ package review
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -899,7 +898,7 @@ func TestTrack_Developer_RegistersUnknownBranch(t *testing.T) {
 		t.Fatalf("checkout: %v", err)
 	}
 
-	err := runTrack(ctx, rig.deps(), nil)
+	err := runTrack(ctx, rig.client, rig.cfg, nil)
 
 	t.Run("no error", func(t *testing.T) {
 		if err != nil {
@@ -942,7 +941,7 @@ func TestTrack_Developer_IdempotentWhenAlreadyTracked(t *testing.T) {
 		t.Fatalf("checkout: %v", err)
 	}
 
-	err := runTrack(ctx, rig.deps(), nil)
+	err := runTrack(ctx, rig.client, rig.cfg, nil)
 
 	t.Run("no error on duplicate", func(t *testing.T) {
 		if err != nil {
@@ -968,7 +967,7 @@ func TestTrack_Developer_ErrorOnUnrecognizedBranch(t *testing.T) {
 		t.Fatalf("checkout: %v", err)
 	}
 
-	err := runTrack(ctx, rig.deps(), nil)
+	err := runTrack(ctx, rig.client, rig.cfg, nil)
 
 	t.Run("returns error", func(t *testing.T) {
 		if err == nil {
@@ -1462,30 +1461,6 @@ func TestReviewRequest_ProposesFeatureBranchPush(t *testing.T) {
 	})
 }
 
-func TestTrackBranch(t *testing.T) {
-	t.Parallel()
-
-	t.Run("a parseable name is recorded in progress", func(t *testing.T) {
-		rig := newReviewE2ERig(t)
-		if err := rig.client.RunGitAt(t.Context(), rig.dir, "branch", "X.2@feat@part-two"); err != nil {
-			t.Fatalf("branch: %v", err)
-		}
-		if err := TrackBranch(t.Context(), rig.cfg, rig.client, "X.2@feat@part-two"); err != nil {
-			t.Fatalf("TrackBranch: %v", err)
-		}
-		_, e, _ := branch.Find(t.Context(), rig.client, "X.2@feat@part-two")
-		if e == nil || e.Status != branch.StatusInProgress {
-			t.Errorf("entry = %+v", e)
-		}
-	})
-	t.Run("a plain name is ErrNotTrackable", func(t *testing.T) {
-		rig := newReviewE2ERig(t)
-		if err := TrackBranch(t.Context(), rig.cfg, rig.client, "spike"); !errors.Is(err, ErrNotTrackable) {
-			t.Errorf("err = %v", err)
-		}
-	})
-}
-
 func TestInReviewBranches_Titles(t *testing.T) {
 	t.Parallel()
 
@@ -1520,24 +1495,6 @@ func TestInReviewBranches_Titles(t *testing.T) {
 	t.Run("one row per review", func(t *testing.T) {
 		if len(rows) != 3 {
 			t.Errorf("got %d rows, want 3", len(rows))
-		}
-	})
-}
-
-func TestReviewTrack_ReviewBranchNameRefused(t *testing.T) {
-	t.Parallel()
-
-	rig := newReviewE2ERig(t)
-	err := TrackBranch(t.Context(), rig.cfg, rig.client, "42@review")
-
-	t.Run("a review branch name is not trackable", func(t *testing.T) {
-		if !errors.Is(err, ErrNotTrackable) {
-			t.Fatalf("err = %v, want ErrNotTrackable", err)
-		}
-	})
-	t.Run("the message no longer offers the review form", func(t *testing.T) {
-		if strings.Contains(err.Error(), "@review") {
-			t.Errorf("err = %v", err)
 		}
 	})
 }
