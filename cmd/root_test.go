@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/piprim/git-zf/cmd/branch"
 	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/tracker"
 	"github.com/spf13/cobra"
@@ -167,5 +168,75 @@ func TestGetRootCmd_help(t *testing.T) {
 			}
 		}
 		walk(root)
+	})
+}
+
+func TestBranchActions(t *testing.T) {
+	t.Parallel()
+
+	a := branchActions(&config.AppConfig{})
+
+	t.Run("close issue is lent", func(t *testing.T) {
+		t.Parallel()
+		if a.CloseIssue == nil {
+			t.Error("CloseIssue is nil")
+		}
+	})
+	t.Run("log is lent", func(t *testing.T) {
+		t.Parallel()
+		if a.Log == nil {
+			t.Error("Log is nil")
+		}
+	})
+}
+
+// Not parallel: GetRootCmd writes the package variable appConfig.
+func TestGetRootCmd_LendsBranchActions(t *testing.T) {
+	var (
+		calls int
+		got   *config.AppConfig
+	)
+	t.Cleanup(func() { lendBranchActions = branchActions })
+	lendBranchActions = func(cfg *config.AppConfig) branch.Actions {
+		calls++
+		got = cfg
+
+		return branchActions(cfg)
+	}
+
+	if _, err := GetRootCmd(); err != nil {
+		t.Fatalf("GetRootCmd: %v", err)
+	}
+
+	t.Run("the root asks for the actions once, with its config", func(t *testing.T) {
+		if calls != 1 || got != appConfig {
+			t.Errorf("calls = %d, config %p, want 1 and %p", calls, got, appConfig)
+		}
+	})
+}
+
+// track is one command under three groups; the root registers the two that
+// are not the review's own. Not parallel: GetRootCmd writes appConfig.
+func TestTrackCmd_ThreeGroups(t *testing.T) {
+	root, err := GetRootCmd()
+	if err != nil {
+		t.Fatalf("GetRootCmd: %v", err)
+	}
+
+	var found []*cobra.Command
+	for _, g := range []string{"review", "issue", "branch"} {
+		t.Run(g+" track exists under its group", func(t *testing.T) {
+			sub, _, err := root.Find([]string{g, "track"})
+			if err != nil || sub.Name() != "track" || sub.CommandPath() != root.Name()+" "+g+" track" {
+				t.Fatalf("find %s track: %v (%v)", g, err, sub)
+			}
+			found = append(found, sub)
+		})
+	}
+
+	t.Run("the three are distinct commands", func(t *testing.T) {
+		if len(found) != 3 || found[0] == found[1] || found[1] == found[2] || found[0] == found[2] {
+			t.Errorf("commands = %v", found)
+		}
 	})
 }

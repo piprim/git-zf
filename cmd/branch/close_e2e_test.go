@@ -125,7 +125,7 @@ func TestRunCloseBranch(t *testing.T) {
 func TestCloseCmd(t *testing.T) {
 	t.Parallel()
 
-	root := New(&config.AppConfig{}).GetRootCmd()
+	root := New(&config.AppConfig{}, Actions{}).GetRootCmd()
 	sub, _, err := root.Find([]string{"close"})
 
 	t.Run("branch close is a registered subcommand", func(t *testing.T) {

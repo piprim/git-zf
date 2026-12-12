@@ -2,13 +2,17 @@ package branch
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/piprim/git-zf/branch"
 	"github.com/piprim/git-zf/branch/branchtest"
 	"github.com/piprim/git-zf/config"
+	"github.com/piprim/git-zf/git"
+	"github.com/piprim/git-zf/internal/pkg"
 )
 
 func TestBranchList(t *testing.T) {
@@ -100,7 +104,7 @@ func TestBranchList(t *testing.T) {
 // TestNewCmd_Flags pins the flags of `branch new` and that the command runs
 // as itself, the way a menu runs it (cmdutil.RunSub): no flag parsed.
 func TestNewCmd_Flags(t *testing.T) {
-	b := New(&config.AppConfig{})
+	b := New(&config.AppConfig{}, Actions{})
 	root := b.GetRootCmd()
 
 	t.Run("new subcommand still defines --variant", func(t *testing.T) {
@@ -174,7 +178,7 @@ func TestBranchList_ShowsABranchStartedInAnotherClone(t *testing.T) {
 }
 
 func TestPrCmd(t *testing.T) {
-	root := New(&config.AppConfig{}).GetRootCmd()
+	root := New(&config.AppConfig{}, Actions{}).GetRootCmd()
 
 	t.Run("branch pr is registered", func(t *testing.T) {
 		if _, _, err := root.Find([]string{"pr"}); err != nil {
@@ -191,19 +195,8 @@ func TestPrCmd(t *testing.T) {
 	})
 }
 
-func TestTrackCmd(t *testing.T) {
-	root := New(&config.AppConfig{}).GetRootCmd()
-
-	t.Run("branch track is registered", func(t *testing.T) {
-		sub, _, err := root.Find([]string{"track"})
-		if err != nil || sub.Name() != "track" {
-			t.Fatalf("find track: %v", err)
-		}
-	})
-}
-
 func TestBranchRootCmd_Long(t *testing.T) {
-	long := New(&config.AppConfig{}).GetRootCmd().Long
+	long := New(&config.AppConfig{}, Actions{}).GetRootCmd().Long
 
 	t.Run("describes the table and its shortcut keys, not a menu", func(t *testing.T) {
 		if strings.Contains(long, "a menu offers") || !strings.Contains(long, "S ") || !strings.Contains(long, "every local branch") {
@@ -213,6 +206,105 @@ func TestBranchRootCmd_Long(t *testing.T) {
 			if !strings.Contains(long, want) {
 				t.Errorf("Long misses %q:\n%s", want, long)
 			}
+		}
+	})
+}
+
+// tableDepsFor is what runTable opens the table with: the actions of other
+// command groups are the ones the root lent.
+func TestTableDepsFor(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	inProgress := branch.Row{BranchName: "12@feat@x", Status: branch.StatusInProgress}
+
+	t.Run("without actions, close issue and log are not wired", func(t *testing.T) {
+		t.Parallel()
+		r := newMergeRig(t)
+		b := New(r.cfg, Actions{})
+		d := b.tableDepsFor(b.GetRootCmd(), r.client, "")
+		if d.closeIssue != nil || d.log != nil {
+			t.Errorf("closeIssue wired = %v, log wired = %v", d.closeIssue != nil, d.log != nil)
+		}
+	})
+
+	t.Run("without actions, the table offers neither entry", func(t *testing.T) {
+		t.Parallel()
+		r := newMergeRig(t)
+		b := New(r.cfg, Actions{})
+		got := offeredEntries(b.tableDepsFor(b.GetRootCmd(), r.client, ""), &inProgress)
+		if slices.Contains(got, actionIssueClose) || slices.Contains(got, actionLog) {
+			t.Errorf("entries = %v", got)
+		}
+	})
+
+	// lent records what the table hands to the actions of the root.
+	type lent struct {
+		streams   []*pkg.IO
+		slug, tip string
+		client    *git.Client
+		ref       string
+	}
+	recording := func(l *lent) Actions {
+		return Actions{
+			CloseIssue: func(_ context.Context, ioStreams *pkg.IO, issueSlug, branchName string) error {
+				l.streams = append(l.streams, ioStreams)
+				l.slug, l.tip = issueSlug, branchName
+
+				return nil
+			},
+			Log: func(_ context.Context, c *git.Client, ref string) error {
+				l.client, l.ref = c, ref
+
+				return nil
+			},
+		}
+	}
+
+	t.Run("with actions, the table offers both entries", func(t *testing.T) {
+		t.Parallel()
+		r := newMergeRig(t)
+		b := New(r.cfg, recording(&lent{}))
+		got := offeredEntries(b.tableDepsFor(b.GetRootCmd(), r.client, ""), &inProgress)
+		if !slices.Contains(got, actionIssueClose) || !slices.Contains(got, actionLog) {
+			t.Errorf("entries = %v", got)
+		}
+	})
+
+	t.Run("with actions, each call reaches the lent func", func(t *testing.T) {
+		t.Parallel()
+		r := newMergeRig(t)
+		var l lent
+		b := New(r.cfg, recording(&l))
+		d := b.tableDepsFor(b.GetRootCmd(), r.client, "")
+
+		if err := d.closeIssue(ctx, "12", "12@feat@x"); err != nil {
+			t.Fatalf("closeIssue: %v", err)
+		}
+		if l.slug != "12" || l.tip != "12@feat@x" || len(l.streams) != 1 || l.streams[0] == nil {
+			t.Errorf("close got slug %q, branch %q, streams %v", l.slug, l.tip, l.streams)
+		}
+		if err := d.log(ctx, "main"); err != nil {
+			t.Fatalf("log: %v", err)
+		}
+		if l.client != r.client || l.ref != "main" {
+			t.Errorf("log got client %p (want %p), ref %q", l.client, r.client, l.ref)
+		}
+	})
+
+	t.Run("each close gets its own streams", func(t *testing.T) {
+		t.Parallel()
+		r := newMergeRig(t)
+		var l lent
+		b := New(r.cfg, recording(&l))
+		d := b.tableDepsFor(b.GetRootCmd(), r.client, "")
+		for range 2 {
+			if err := d.closeIssue(ctx, "12", "12@feat@x"); err != nil {
+				t.Fatalf("closeIssue: %v", err)
+			}
+		}
+		if l.streams[0] == l.streams[1] || l.streams[0] == r.client.IO() || l.streams[1] == r.client.IO() {
+			t.Errorf("streams shared: %p %p, client %p", l.streams[0], l.streams[1], r.client.IO())
 		}
 	})
 }

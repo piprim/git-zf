@@ -3,7 +3,6 @@ package branch
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,14 +11,10 @@ import (
 
 	"github.com/piprim/git-zf/branch"
 	"github.com/piprim/git-zf/cmd/cmdutil"
-	issuecmd "github.com/piprim/git-zf/cmd/issue"
 	"github.com/piprim/git-zf/cmd/issueflow"
-	logcmd "github.com/piprim/git-zf/cmd/log"
-	"github.com/piprim/git-zf/cmd/review"
 	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/git"
 	"github.com/piprim/git-zf/issue"
-	"github.com/piprim/git-zf/tracker"
 	"github.com/piprim/git-zf/tty"
 	"github.com/piprim/git-zf/tui"
 	"github.com/spf13/cobra"
@@ -33,11 +28,15 @@ type Branch struct {
 	startPrompter issueflow.StartPrompter
 	// mergePrompter builds the prompter of `branch merge`, likewise.
 	mergePrompter func(*git.Client, *config.AppConfig) MergePrompter
+	// actions are what the table opens in other command groups.
+	actions Actions
 }
 
-func New(appConfig *config.AppConfig) Branch {
+// New creates the branch command group; the root lends it actions.
+func New(appConfig *config.AppConfig, actions Actions) Branch {
 	return Branch{
 		appConfig:     appConfig,
+		actions:       actions,
 		startPrompter: issueflow.NewHuhStartPrompter(),
 		mergePrompter: func(c *git.Client, cfg *config.AppConfig) MergePrompter { return newHuhMergePrompter(c, cfg) },
 	}
@@ -50,9 +49,9 @@ type listFlags struct {
 }
 
 func (b Branch) GetRootCmd() *cobra.Command {
-	// The registration order is also the menu order.
+	// track is added by the root: it is the review group's command.
 	subs := []*cobra.Command{
-		b.listCmd(), b.newCmd(), review.TrackCmd(b.appConfig),
+		b.listCmd(), b.newCmd(),
 		b.pruneCmd(), b.pruneTrackerCmd(), b.mergeCmd(), b.prCmd(),
 	}
 
@@ -164,57 +163,10 @@ func (b Branch) runTable(cmd *cobra.Command, statuses []string) error {
 	for _, ct := range b.appConfig.CommitTypes {
 		opts.Types = append(opts.Types, ct.Name)
 	}
-	d := tableDeps{
-		client: c, cfg: b.appConfig, remote: remote, stdout: os.Stdout, stderr: os.Stderr,
-		pr: func(ctx context.Context, name string) error {
-			pd, err := b.prDepsFor(c, cmdutil.PushFlags{}, false)
-			if err != nil {
-				return err
-			}
 
-			return runPr(ctx, pd, name)
-		},
-		newBranch: func(context.Context) error { return b.newRunE(cmd, "") },
-		log: func(ctx context.Context, ref string) error {
-			return logcmd.RunLog(ctx, c, b.appConfig.Log, ref, term.IsTerminal(int(os.Stdout.Fd())))
-		},
-		closeIssue: func(ctx context.Context, slug, name string) error {
-			// Its own streams: the close spins on them, and c holds another.
-			return issuecmd.CloseIssue(ctx, cmdutil.IOForCmd(cmd), b.appConfig, slug, name)
-		},
-		track: func(ctx context.Context, name string) error {
-			return issueflow.Track(ctx, c, b.appConfig, issueflow.NewHuhStartPrompter(), name)
-		},
-		merge: func(ctx context.Context, source SourceBranch) error {
-			target, err := c.CurrentBranch()
-			if err != nil {
-				return fmt.Errorf("resolve current branch: %w", err)
-			}
-			if target == "" || target == "HEAD" {
-				return errors.New("checkout a branch before merging into it (HEAD is detached)")
-			}
+	d := b.tableDepsFor(cmd, c, remote)
 
-			md := b.mergeDepsFor(c, cmdutil.PushFlags{})
-
-			return runMergeSource(ctx, md, b.mergePrompter(c, b.appConfig), target, source)
-		},
-		prune: func(ctx context.Context) error {
-			return runPrune(ctx, os.Stdout, c, &huhPrunePrompter{}, pruneFlags{})
-		},
-		pruneTracker: func(ctx context.Context) error {
-			if b.appConfig.IssueTracker.Type == "" {
-				return errors.New("no issue tracker is configured")
-			}
-			tr, err := tracker.New(b.appConfig.IssueTracker)
-			if err != nil {
-				return fmt.Errorf("build tracker: %w", err)
-			}
-
-			return runPruneTracker(ctx, os.Stdout, c, c, tr, &huhTrackerPrunePrompter{}, pruneTrackerFlags{})
-		},
-	}
-
-	return runBranchTable(cmd.Context(), &d, huhBranchMenuPrompter{}, &opts, !term.IsTerminal(int(os.Stdin.Fd())))
+	return runBranchTable(cmd.Context(), d, huhBranchMenuPrompter{}, &opts, !term.IsTerminal(int(os.Stdin.Fd())))
 }
 
 // runList prints the tracked branches: --json the rows, otherwise the table.

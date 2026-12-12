@@ -1,7 +1,6 @@
 package issue
 
 import (
-	"github.com/piprim/git-zf/cmd/review"
 	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/git"
 	"github.com/spf13/cobra"
@@ -48,8 +47,7 @@ Without a subcommand the issue table opens, as git zf issue list does.`,
 	cmd.AddCommand(
 		i.getStartCmd(), i.getIssueListCmd(), i.getCloseCmd(), i.getAbandonCmd(),
 		i.getNewCmd(), i.getShowCmd(), i.getEditCmd(), i.getCommentCmd(), i.getLabelCmd(), i.getSyncCmd(),
-		review.TrackCmd(i.appConfig), // CLI-only here; the review menu offers it
-	)
+	) // track is added by the root: it is the review group's command
 
 	return cmd
 }

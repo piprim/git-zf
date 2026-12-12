@@ -56,7 +56,7 @@ func TestNewCmd_VariantFlag(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			form := &manualForm{}
-			b := New(r.cfg)
+			b := New(r.cfg, Actions{})
 			b.startPrompter = form
 			root := b.GetRootCmd()
 			root.SilenceUsage, root.SilenceErrors = true, true
@@ -93,7 +93,7 @@ func TestMergeCmd_PushFlags(t *testing.T) {
 			r.addLocalBranch(t, "feature")
 			t.Chdir(r.dir)
 
-			b := New(r.cfg)
+			b := New(r.cfg, Actions{})
 			b.mergePrompter = func(*git.Client, *config.AppConfig) MergePrompter {
 				return &scriptedMergePrompter{
 					Source: SourceBranch{Name: "feature"}, Strategy: commitpkg.MergeStrategySquash,

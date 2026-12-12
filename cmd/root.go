@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -17,11 +18,14 @@ import (
 	"github.com/piprim/git-zf/cmd/uninstall"
 	"github.com/piprim/git-zf/cmd/version"
 	"github.com/piprim/git-zf/config"
+	"github.com/piprim/git-zf/git"
+	"github.com/piprim/git-zf/internal/pkg"
 	_ "github.com/piprim/git-zf/tracker/forgejo" // registers forgejo + gitea adapters
 	_ "github.com/piprim/git-zf/tracker/github"  // registers github adapter
 	_ "github.com/piprim/git-zf/tracker/redmine" // registers redmine adapter
 	"github.com/piprim/git-zf/tui"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 // Version is injected at build time via -ldflags.
@@ -37,6 +41,10 @@ var (
 	// (install, uninstall, init, config, completion, version) are deliberately
 	// absent: they are one-shot and stay CLI-only, listed by --help.
 	rootMenu = []string{"commit", "issue", "branch", "review", "log"}
+
+	// lendBranchActions is branchActions; a test replaces it to see the
+	// root lend them.
+	lendBranchActions = branchActions
 )
 
 // GetRootCmd builds and returns the root Cobra command.
@@ -103,7 +111,7 @@ not on the home screen.`,
 		"debug mode, print debug info to stdout")
 
 	ir := issue.New(appConfig)
-	br := branch.New(appConfig)
+	br := branch.New(appConfig, lendBranchActions(appConfig))
 	co := commit.New(appConfig)
 	vs := version.New(Version)
 	cf := cfgcmd.New(appConfig)
@@ -111,11 +119,16 @@ not on the home screen.`,
 	it := init_cmd.New()
 	lg := logcmd.New(appConfig)
 
+	// track is the review group's command, offered under issue and branch too.
+	issueCmd, branchCmd := ir.GetRootCmd(), br.GetRootCmd()
+	issueCmd.AddCommand(review.TrackCmd(appConfig))
+	branchCmd.AddCommand(review.TrackCmd(appConfig))
+
 	rootCmd.AddCommand(
 		completion.Cmd(),
 		co.GetRootCmd(),
-		ir.GetRootCmd(),
-		br.GetRootCmd(),
+		issueCmd,
+		branchCmd,
 		vs.GetRootCmd(),
 		install.Cmd(),
 		uninstall.Cmd(),
@@ -126,6 +139,18 @@ not on the home screen.`,
 	)
 
 	return rootCmd, nil
+}
+
+// branchActions are what the branch table opens in the issue and log groups.
+func branchActions(cfg *config.AppConfig) branch.Actions {
+	return branch.Actions{
+		CloseIssue: func(ctx context.Context, ioStreams *pkg.IO, issueSlug, branchName string) error {
+			return issue.CloseIssue(ctx, ioStreams, cfg, issueSlug, branchName)
+		},
+		Log: func(ctx context.Context, c *git.Client, ref string) error {
+			return logcmd.RunLog(ctx, c, cfg.Log, ref, term.IsTerminal(int(os.Stdout.Fd())))
+		},
+	}
 }
 
 // menuSubs resolves rootMenu against root's registered subcommands, keeping

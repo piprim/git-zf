@@ -262,7 +262,7 @@ func TestPrCmd_YesRefused(t *testing.T) {
 
 	for _, flag := range []string{"--yes", "-y"} {
 		t.Run(flag+" is refused: a pull request needs a title", func(t *testing.T) {
-			root := New(r.cfg).GetRootCmd()
+			root := New(r.cfg, Actions{}).GetRootCmd()
 			root.SilenceUsage, root.SilenceErrors = true, true
 			root.SetArgs([]string{"pr", flag})
 
@@ -274,7 +274,7 @@ func TestPrCmd_YesRefused(t *testing.T) {
 	}
 
 	t.Run("without the flag --yes is not refused: the run goes on to the branch check", func(t *testing.T) {
-		root := New(r.cfg).GetRootCmd()
+		root := New(r.cfg, Actions{}).GetRootCmd()
 		root.SilenceUsage, root.SilenceErrors = true, true
 		root.SetArgs([]string{"pr", "no-such-branch"})
 
@@ -302,7 +302,7 @@ func TestPrCmd_PushFlags(t *testing.T) {
 		"--no-push alone refuses a branch not pushed yet": {[]string{"--no-push"}, `branch "feat-local" is not on origin yet: push it first`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			root := New(r.cfg).GetRootCmd()
+			root := New(r.cfg, Actions{}).GetRootCmd()
 			root.SilenceUsage, root.SilenceErrors = true, true
 			root.SetOut(io.Discard)
 			root.SetErr(io.Discard)

@@ -14,9 +14,9 @@ import (
 	"golang.org/x/term"
 )
 
-// TrackCmd returns the cobra command for both `git zf review track` and
-// `git zf issue track`. Both command groups call this constructor — one
-// implementation, two aliases in different namespaces.
+// TrackCmd returns the cobra command of `git zf review track`. The root
+// registers two more of it, under `issue` and `branch`: one implementation,
+// three names.
 func TrackCmd(appConfig *config.AppConfig) *cobra.Command {
 	return &cobra.Command{
 		Use:   "track",
