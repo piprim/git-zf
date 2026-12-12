@@ -223,19 +223,24 @@ func TestTrackCmd_ThreeGroups(t *testing.T) {
 		t.Fatalf("GetRootCmd: %v", err)
 	}
 
-	var found []*cobra.Command
-	for _, g := range []string{"review", "issue", "branch"} {
+	groups := []string{"review", "issue", "branch"}
+	found := make([]*cobra.Command, len(groups))
+	errs := make([]error, len(groups))
+	for i, g := range groups {
+		found[i], _, errs[i] = root.Find([]string{g, "track"})
+	}
+
+	for i, g := range groups {
 		t.Run(g+" track exists under its group", func(t *testing.T) {
-			sub, _, err := root.Find([]string{g, "track"})
-			if err != nil || sub.Name() != "track" || sub.CommandPath() != root.Name()+" "+g+" track" {
-				t.Fatalf("find %s track: %v (%v)", g, err, sub)
+			sub := found[i]
+			if errs[i] != nil || sub.Name() != "track" || sub.CommandPath() != root.Name()+" "+g+" track" {
+				t.Fatalf("find %s track: %v (%v)", g, errs[i], sub)
 			}
-			found = append(found, sub)
 		})
 	}
 
 	t.Run("the three are distinct commands", func(t *testing.T) {
-		if len(found) != 3 || found[0] == found[1] || found[1] == found[2] || found[0] == found[2] {
+		if found[0] == found[1] || found[1] == found[2] || found[0] == found[2] {
 			t.Errorf("commands = %v", found)
 		}
 	})

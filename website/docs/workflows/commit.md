@@ -106,7 +106,7 @@ gets and what it must print.
 
 A push is proposed. `--push` and `--no-push` answer it from the command
 line, and `propose = false` under `[push]` turns the proposal off
-everywhere.
+everywhere: a command then pushes only with `--push`.
 
 After a push of a feature branch, when the tracker is GitHub or Forgejo,
 one more question offers to open a pull request. See

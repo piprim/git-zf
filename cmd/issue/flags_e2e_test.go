@@ -76,20 +76,26 @@ func TestStartCmd_VariantAndParentFlags(t *testing.T) {
 }
 
 // The push flags are bound to `issue close` and reach the push proposal that
-// ends the close. Not parallel: the command opens the repository of the
-// working directory.
+// ends the close, each as itself: both together are refused, --no-push leaves
+// the origin behind, --push pushes the base without a question. The proposal
+// is on ([push] propose), so a flag that did not arrive would not be skipped.
+// Not parallel: the command opens the repository of the working directory.
 func TestCloseCmd_PushFlags(t *testing.T) {
 	for name, tc := range map[string]struct {
-		flags   []string
-		wantErr string
+		flags      []string
+		wantErr    string
+		wantPushed bool
 	}{
 		"--push with --no-push is refused at the push proposal": {
-			[]string{"--push", "--no-push"}, "--push and --no-push are mutually exclusive",
+			flags: []string{"--push", "--no-push"}, wantErr: "--push and --no-push are mutually exclusive",
 		},
-		"--no-push alone closes without a question": {[]string{"--no-push"}, ""},
+		"--no-push leaves the origin behind":        {flags: []string{"--no-push"}},
+		"--push pushes the base without a question": {flags: []string{"--push"}, wantPushed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rig := newCloseRig(t)
+			rig := newRemoteCloseRig(t)
+			rig.cfg.Push.Propose = true
+			origin := gitOutput(t, rig.dir, "remote", "get-url", "origin")
 			t.Chdir(rig.dir)
 
 			i := New(rig.cfg)
@@ -115,6 +121,9 @@ func TestCloseCmd_PushFlags(t *testing.T) {
 				t.Errorf("err = %v, want %q", err, tc.wantErr)
 			}
 			assertHeadSubject(t, rig.dir, "main", "feat(thing): close ABC-1")
+			if pushed := revParseInDir(t, origin, "main") == revParseInDir(t, rig.dir, "main"); pushed != tc.wantPushed {
+				t.Errorf("origin holds the closed base = %v, want %v", pushed, tc.wantPushed)
+			}
 		})
 	}
 }

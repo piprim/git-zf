@@ -76,21 +76,28 @@ func TestNewCmd_VariantFlag(t *testing.T) {
 }
 
 // The push flags are bound to `branch merge` and reach the push proposal
-// that ends the merge. Not parallel: the command opens the repository of the
-// working directory.
+// that ends the merge, each as itself: both together are refused, --no-push
+// leaves the origin behind, --push pushes the target without a question. The
+// proposal is on ([push] propose), so a flag that did not arrive would not be
+// skipped. Not parallel: the command opens the repository of the working
+// directory.
 func TestMergeCmd_PushFlags(t *testing.T) {
 	for name, tc := range map[string]struct {
-		flags   []string
-		wantErr string
+		flags      []string
+		wantErr    string
+		wantPushed bool
 	}{
 		"--push with --no-push is refused at the push proposal": {
-			[]string{"--push", "--no-push"}, "--push and --no-push are mutually exclusive",
+			flags: []string{"--push", "--no-push"}, wantErr: "--push and --no-push are mutually exclusive",
 		},
-		"--no-push alone merges without a question": {[]string{"--no-push"}, ""},
+		"--no-push leaves the origin behind":          {flags: []string{"--no-push"}},
+		"--push pushes the target without a question": {flags: []string{"--push"}, wantPushed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newMergeRig(t)
 			r.addLocalBranch(t, "feature")
+			r.addOrigin(t)
+			r.cfg.Push.Propose = true
 			t.Chdir(r.dir)
 
 			b := New(r.cfg, Actions{})
@@ -116,6 +123,10 @@ func TestMergeCmd_PushFlags(t *testing.T) {
 			}
 			if got := r.headSubject(t, "master"); got != "chore: merge feature" {
 				t.Errorf("master HEAD = %q: the merge comes before the push proposal", got)
+			}
+			pushed := gitIn(t, r.originDir, "rev-parse", "master") == gitIn(t, r.dir, "rev-parse", "master")
+			if pushed != tc.wantPushed {
+				t.Errorf("origin holds the merge = %v, want %v", pushed, tc.wantPushed)
 			}
 		})
 	}

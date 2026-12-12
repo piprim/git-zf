@@ -33,7 +33,7 @@ type PullRequestForm func(ctx context.Context, branchName string, draft *PullReq
 // form and opens one from the draft. It is the step behind branch pr and
 // behind the push proposal of commit.
 //
-//nolint:revive // argument-limit: six plain inputs, moved as is from cmd/branch
+//nolint:revive // argument-limit: six plain inputs, none of them optional
 func OpenPullRequest(
 	ctx context.Context, out io.Writer, forge tracker.PullRequests,
 	branchName string, draft PullRequestDraft, form PullRequestForm,

@@ -32,7 +32,7 @@ type ConfirmFunc func(ctx context.Context, summary string) (bool, error)
 // Opts configures one Propose call.
 type Opts struct {
 	Branch         string // branch to push
-	Skip           bool   // --no-push or config push.propose=false
+	Skip           bool   // --no-push, or config push.propose=false without --push
 	AutoConfirm    bool   // --push: push without prompting
 	NonInteractive bool   // -y / no TTY: skip unless AutoConfirm
 
@@ -139,14 +139,15 @@ func mergePreviewLine(ctx context.Context, c Pusher, current, parent string) str
 	return fmt.Sprintf("Merges into %s with a merge commit (no conflicts)", parent)
 }
 
-// ResolveFlags combines the --push/--no-push flags with the config master
-// switch into the (skip, autoConfirm) decision. The two flags are mutually
-// exclusive.
+// ResolveFlags combines the --push/--no-push flags with the config setting
+// ([push] propose) into the (skip, autoConfirm) decision. The two flags are
+// mutually exclusive, and --push pushes even when the setting is off: the
+// setting turns off the question, not the flag.
 func ResolveFlags(push, noPush, propose bool) (skip, autoConfirm bool, err error) {
 	if push && noPush {
 		return false, false, errors.New("--push and --no-push are mutually exclusive")
 	}
-	if noPush || !propose {
+	if noPush || (!propose && !push) {
 		return true, false, nil
 	}
 

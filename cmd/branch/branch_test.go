@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/huh"
 	"github.com/piprim/git-zf/branch"
 	"github.com/piprim/git-zf/branch/branchtest"
 	"github.com/piprim/git-zf/config"
@@ -271,7 +273,7 @@ func TestTableDepsFor(t *testing.T) {
 		}
 	})
 
-	t.Run("with actions, each call reaches the lent func", func(t *testing.T) {
+	t.Run("with actions, a close reaches the lent func with the issue, the branch and streams", func(t *testing.T) {
 		t.Parallel()
 		r := newMergeRig(t)
 		var l lent
@@ -284,11 +286,34 @@ func TestTableDepsFor(t *testing.T) {
 		if l.slug != "12" || l.tip != "12@feat@x" || len(l.streams) != 1 || l.streams[0] == nil {
 			t.Errorf("close got slug %q, branch %q, streams %v", l.slug, l.tip, l.streams)
 		}
+	})
+
+	t.Run("with actions, a log reaches the lent func with the table's client and the ref", func(t *testing.T) {
+		t.Parallel()
+		r := newMergeRig(t)
+		var l lent
+		b := New(r.cfg, recording(&l))
+		d := b.tableDepsFor(b.GetRootCmd(), r.client, "")
+
 		if err := d.log(ctx, "main"); err != nil {
 			t.Fatalf("log: %v", err)
 		}
 		if l.client != r.client || l.ref != "main" {
 			t.Errorf("log got client %p (want %p), ref %q", l.client, r.client, l.ref)
+		}
+	})
+
+	t.Run("track asks the group's prompter, the one branch new asks", func(t *testing.T) {
+		t.Parallel()
+		r := newMergeRig(t)
+		r.addLocalBranch(t, "spike")
+		form := &scriptedTrackPrompter{Err: huh.ErrUserAborted}
+		b := New(r.cfg, Actions{})
+		b.startPrompter = form
+
+		err := b.tableDepsFor(b.GetRootCmd(), r.client, "").track(ctx, "spike")
+		if !errors.Is(err, huh.ErrUserAborted) || !form.Opened {
+			t.Errorf("err = %v, form opened = %v", err, form.Opened)
 		}
 	})
 

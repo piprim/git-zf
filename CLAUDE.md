@@ -495,7 +495,8 @@ forms a key opens are built with `tui.Form`, never `huh.NewForm`: esc aborts
 them (huh's default is ctrl+c alone) and `listAction` reopens the table on
 `huh.ErrUserAborted`, `s` included. A
 command binds its flags to variables where it defines them (`StringVar`,
-`BoolVar`, `cmdutil.AddPushFlags`), never reads one by name: each bound flag
+`BoolVar`, `cmdutil.AddPushFlags`), and never reads by name a flag another
+command defines: each bound flag
 has a test that runs the real command (`Test*Cmd_*Flag*`, through a prompter
 field of the group such as `Review.prompter` when a form is in the way).
 
@@ -538,8 +539,8 @@ form (in progress: nothing; closed: reopened). `issueflow.Track` is the one
 entry of `t` in the table and of `review track` (registered by the root under
 `issue` and `branch` too): a git-zf name is recorded for its issue, any other
 goes to `TrackPlain`, or is `ErrNotTrackable` without a prompter (`runTrack`
-with a nil prompter, no terminal on stdin, words it as the naming error). A detached HEAD (the branch name `HEAD`) is refused by both
-before anything is asked (`TestReviewTrack_DetachedHead`).
+with a nil prompter, no terminal on stdin, words it as the naming error). A detached HEAD (the branch name `HEAD`) is refused by
+`runTrack` and by `TrackPlain` before anything is asked (`TestReviewTrack_DetachedHead`).
 
     mise exec -- go test ./branch/... -run "TestTableRows" -v
     mise exec -- go test ./tui/... -run "TestBranchTable_|TestRelativeTime" -v
@@ -783,7 +784,9 @@ Main packages under `github.com/piprim/git-zf`:
   - A flow package (`cmd/issueflow`, `cmd/mergeflow`, `cmd/pushflow`) holds behaviour more than one group uses. It imports no command package, not `cmd/cmdutil`, and neither Cobra nor pflag.
   - A `*cobra.Command` never leaves its package, and a flag is bound where it is defined.
 
-  `cmd/cmdutil` is a leaf: it imports nothing under `cmd/`. `depguard` enforces the imports for production code (`command-packages`, `flow-packages`, `cmdutil-leaf` in `.golangci.yml`): a new flow package is added to the two `allow` lists, and the globs cover the packages directly under `cmd/`, so one nested deeper (`cmd/branch/x`) needs its own glob.
+  `cmd/cmdutil` is a leaf: it imports nothing under `cmd/`. `TestImportRules` (`cmd/imports_test.go`) fails on an import that breaks these rules, in any package under `cmd/` (the directory directly under `cmd/` says what a package is, and a flow package is one whose name ends in `flow`; `TestImportAllowed` holds the cases). `depguard` states them again for the linter (`command-packages`, `flow-packages`, `cmdutil-leaf` in `.golangci.yml`): a new flow package is added to the two `allow` lists there, and its globs cover the packages directly under `cmd/` alone.
+
+      mise exec -- go test ./cmd/ -run "^TestImport" -v
 - **`tui/`** — TUI form logic using `github.com/charmbracelet/huh`.
 - **`git/`** — Thin wrappers around `go-git` and the git CLI, including the commit-chain plumbing (`chain_ref.go`).
 - **`branch/`**, **`issue/`**, **`review/`** — what git-zf records in the repository, one chain family each under `refs/zf/`: a pure fold (`record.go`) and the git glue (`repo.go`). There is no database.

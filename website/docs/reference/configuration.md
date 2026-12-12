@@ -208,7 +208,7 @@ id   = "owner/repo"                 # what the tracker calls it
 
 ```toml
 [push]
-propose = true   # false disables the post-action "push now?" proposal everywhere
+propose = true   # false: no command asks "push now?"; --push still pushes
 ```
 
 `--push` / `--no-push` on a command override the proposal for that run.

@@ -992,22 +992,77 @@ func TestCommitCmd_Issue(t *testing.T) {
 	}
 }
 
-// The push flags are bound to the commit command and reach the push proposal
-// that follows the commit. runCommit always passes --no-push. Not parallel:
-// runE opens the repository of the working directory.
-func TestCommitCmd_PushFlags(t *testing.T) {
-	t.Run("--push with --no-push is refused at the push proposal", func(t *testing.T) {
-		dir, _ := newIssueRepo(t)
-		run := runCommit(t, dir, formSubmit, nil, "--push")
-		if run.err == nil || !strings.Contains(run.err.Error(), "--push and --no-push are mutually exclusive") {
-			t.Errorf("err = %v, want the refusal of both flags", run.err)
-		}
-	})
+// mustOut is the trimmed output of a git command run in dir.
+func mustOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
 
-	t.Run("--no-push alone commits without a question", func(t *testing.T) {
-		dir, _ := newIssueRepo(t)
-		if run := runCommit(t, dir, formSubmit, nil); run.err != nil {
-			t.Errorf("err = %v, want none", run.err)
-		}
-	})
+	cmd := exec.CommandContext(t.Context(), "git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+
+	return strings.TrimSpace(string(out))
+}
+
+// The push flags are bound to the commit command and reach the push proposal
+// that follows the commit, each as itself: both together are refused,
+// --no-push leaves the origin behind, --push pushes without a question. The
+// proposal is on ([push] propose), so a flag that did not arrive would not be
+// skipped. Not parallel: runE opens the repository of the working directory.
+func TestCommitCmd_PushFlags(t *testing.T) {
+	for name, tc := range map[string]struct {
+		flags      []string
+		wantErr    string
+		wantPushed bool
+	}{
+		"--push with --no-push is refused at the push proposal": {
+			flags: []string{"--push", "--no-push"}, wantErr: "--push and --no-push are mutually exclusive",
+		},
+		"--no-push leaves the origin behind":          {flags: []string{"--no-push"}},
+		"--push pushes the commit without a question": {flags: []string{"--push"}, wantPushed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, _ := newIssueRepo(t)
+			origin := filepath.Join(t.TempDir(), "origin.git")
+			mustRun(t, dir, "init", "-q", "--bare", origin)
+			mustRun(t, dir, "remote", "add", "origin", origin)
+			mustRun(t, dir, "push", "-q", "origin", "master")
+			t.Chdir(dir)
+
+			cfg := issueTestConfig()
+			cfg.Push.Propose = true
+			c := New(cfg)
+			c.fillForm = func(
+				_ context.Context, _ *config.AppConfig, defaults tui.CommitOption,
+				_ *commitpkg.History, _ map[string]any, _ []git.StatusEntry,
+			) ([]byte, tui.CommitOption, error) {
+				defaults.AllowEmpty = true
+
+				return []byte("test: x"), defaults, nil
+			}
+			cmd := c.GetRootCmd()
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			cmd.SetIn(strings.NewReader(""))
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(tc.flags)
+
+			err := cmd.ExecuteContext(t.Context())
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Errorf("err = %v, want none", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Errorf("err = %v, want %q", err, tc.wantErr)
+			}
+			if got := mustOut(t, dir, "log", "-1", "--format=%s"); got != "test: x" {
+				t.Errorf("HEAD = %q: the commit comes before the push proposal", got)
+			}
+			pushed := mustOut(t, origin, "rev-parse", "master") == mustOut(t, dir, "rev-parse", "master")
+			if pushed != tc.wantPushed {
+				t.Errorf("origin holds the commit = %v, want %v", pushed, tc.wantPushed)
+			}
+		})
+	}
 }

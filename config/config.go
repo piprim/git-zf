@@ -92,8 +92,8 @@ type BranchConfig struct {
 }
 
 // PushConfig holds settings for the post-action push proposal.
-// Propose is the master switch (default true); when false the propose-to-push
-// step is skipped everywhere.
+// Propose (default true): when false no command asks whether to push, and a
+// push happens only with --push.
 type PushConfig struct {
 	Propose bool `json:"propose" toml:"propose"`
 }

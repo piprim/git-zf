@@ -235,6 +235,14 @@ func TestResolveFlags(t *testing.T) {
 		}
 	})
 
+	t.Run("push wins over propose=false", func(t *testing.T) {
+		t.Parallel()
+		skip, auto, err := ResolveFlags(true, false, false)
+		if err != nil || skip || !auto {
+			t.Fatalf("got skip=%v auto=%v err=%v, want skip=false auto=true", skip, auto, err)
+		}
+	})
+
 	t.Run("push → auto-confirm, no skip", func(t *testing.T) {
 		t.Parallel()
 		skip, auto, err := ResolveFlags(true, false, true)

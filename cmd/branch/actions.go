@@ -35,14 +35,14 @@ func (b Branch) tableDepsFor(cmd *cobra.Command, c *git.Client, remote string) *
 		},
 		newBranch: func(context.Context) error { return b.newRunE(cmd, "") },
 		track: func(ctx context.Context, name string) error {
-			return issueflow.Track(ctx, c, b.appConfig, issueflow.NewHuhStartPrompter(), name)
+			return issueflow.Track(ctx, c, b.appConfig, b.startPrompter, name)
 		},
 		merge: func(ctx context.Context, source SourceBranch) error {
 			target, err := c.CurrentBranch()
 			if err != nil {
 				return fmt.Errorf("resolve current branch: %w", err)
 			}
-			if target == "" || target == "HEAD" { //nolint:goconst // go-git's name of a detached HEAD
+			if target == "" || target == "HEAD" { //nolint:goconst // what git calls a detached HEAD
 				return errors.New("checkout a branch before merging into it (HEAD is detached)")
 			}
 
