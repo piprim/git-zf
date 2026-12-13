@@ -10,7 +10,7 @@
 
 ## Architecture cleanup
 
-Architecture cleanup (from the 2026-11-18 review): unify the chain glue of `branch`, `issue` and `review`.
-
 ## To be discuss
+
+A failed fetch of the issue chains returns before the reconcile (`issue.fetch`), while `branch` and `review` still reconcile what the tracking refs hold (`git.FetchChains`): align `issue`, or keep the difference and say why?
 
