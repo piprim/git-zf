@@ -364,7 +364,7 @@ func TestReviewApprove_RewrittenSubmittedCommit_RejectThenNewRound(t *testing.T)
 	if err := runReviewRequest(t.Context(), rig.dev.deps(), "77", startBranch); err != nil {
 		t.Fatalf("review request: %v", err)
 	}
-	if err := reviewpkg.Fetch(t.Context(), rig.reviewer.client, false); err != nil {
+	if err := reviewpkg.Fetch(t.Context(), rig.reviewer.client); err != nil {
 		t.Fatalf("reviewer fetch reviews: %v", err)
 	}
 	err := rig.start(t)

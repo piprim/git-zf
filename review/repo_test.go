@@ -509,7 +509,7 @@ func TestFetch_ReconcilesWhenTheRemoteIsUnreachable(t *testing.T) {
 		t.Fatalf("rename origin: %v", err)
 	}
 
-	err := Fetch(ctx, other, true)
+	err := FetchQuiet(ctx, other)
 
 	t.Run("the fetch failure is reported", func(t *testing.T) {
 		if err == nil {

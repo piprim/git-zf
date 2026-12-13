@@ -193,7 +193,7 @@ func refreshHome(ctx context.Context, c *git.Client) {
 	if errors.Is(issueErr, git.ErrForeignChain) {
 		issueErr = nil
 	}
-	err = cmpErr(err, issueErr, branchpkg.FetchQuiet(ctx, c), reviewpkg.Fetch(ctx, c, true))
+	err = cmpErr(err, issueErr, branchpkg.FetchQuiet(ctx, c), reviewpkg.FetchQuiet(ctx, c))
 	stop()
 	if err != nil {
 		warn(err)

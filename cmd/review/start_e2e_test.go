@@ -75,7 +75,7 @@ func newStartRig(t *testing.T, beforeRequest func(devDir string)) *startRig {
 	if err != nil {
 		t.Fatalf("reviewer NewClientAt: %v", err)
 	}
-	if err := reviewpkg.Fetch(t.Context(), client, false); err != nil {
+	if err := reviewpkg.Fetch(t.Context(), client); err != nil {
 		t.Fatalf("reviewer fetch reviews: %v", err)
 	}
 

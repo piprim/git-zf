@@ -513,7 +513,7 @@ func TestReviewList_And_Start_WorkOnEmptyReviewerStore(t *testing.T) {
 	}
 
 	// Reviewer fetches refs — this is the only setup they do.
-	if err := reviewpkg.Fetch(ctx, reviewerClient, false); err != nil {
+	if err := reviewpkg.Fetch(ctx, reviewerClient); err != nil {
 		t.Fatalf("reviewer Fetch reviews: %v", err)
 	}
 
@@ -656,7 +656,7 @@ func TestReviewStart_FetchesCommitObjects(t *testing.T) {
 	}
 
 	// Reviewer fetches ONLY review refs — does NOT do git fetch origin.
-	if err := reviewpkg.Fetch(ctx, reviewerClient, false); err != nil {
+	if err := reviewpkg.Fetch(ctx, reviewerClient); err != nil {
 		t.Fatalf("reviewer Fetch reviews: %v", err)
 	}
 
@@ -737,7 +737,7 @@ func TestReviewApproveReject_WorkOnEmptyReviewerStore(t *testing.T) {
 	}
 
 	// Reviewer fetches — this is all they do before approving/rejecting.
-	if err := reviewpkg.Fetch(ctx, reviewerClient, false); err != nil {
+	if err := reviewpkg.Fetch(ctx, reviewerClient); err != nil {
 		t.Fatalf("reviewer Fetch reviews: %v", err)
 	}
 
@@ -1164,7 +1164,7 @@ func TestFullParallelReviewScenario(t *testing.T) {
 	run(carolDir, "config", "user.email", "carol@example.com")
 	run(carolDir, "config", "commit.gpgsign", "false")
 	carolDeps := newDeps(carolDir)
-	if err := reviewpkg.Fetch(ctx, carolDeps.client, false); err != nil {
+	if err := reviewpkg.Fetch(ctx, carolDeps.client); err != nil {
 		t.Fatalf("carol Fetch reviews: %v", err)
 	}
 	if err := runReviewStart(ctx, carolDeps, "X.1"); err != nil {
@@ -1177,7 +1177,7 @@ func TestFullParallelReviewScenario(t *testing.T) {
 	run(danDir, "config", "user.email", "dan@example.com")
 	run(danDir, "config", "commit.gpgsign", "false")
 	danDeps := newDeps(danDir)
-	if err := reviewpkg.Fetch(ctx, danDeps.client, false); err != nil {
+	if err := reviewpkg.Fetch(ctx, danDeps.client); err != nil {
 		t.Fatalf("dan Fetch reviews: %v", err)
 	}
 	if err := runReviewStart(ctx, danDeps, "X.2"); err != nil {
@@ -1205,7 +1205,7 @@ func TestFullParallelReviewScenario(t *testing.T) {
 
 	// ── PHASE 5: Alice addresses feedback, round 2 ───────────────────────────
 
-	_ = reviewpkg.Fetch(ctx, aliceDeps.client, false)
+	_ = reviewpkg.Fetch(ctx, aliceDeps.client)
 	run(aliceDir, "checkout", "X.1@feat@part-one")
 	if err := os.WriteFile(filepath.Join(aliceDir, "part-one.txt"), []byte("part one impl\nfixed per review\n"), 0o644); err != nil {
 		t.Fatalf("write part-one.txt fix: %v", err)
@@ -1219,7 +1219,7 @@ func TestFullParallelReviewScenario(t *testing.T) {
 
 	// ── PHASE 6: Carol approves X.1 round 2 ──────────────────────────────────
 
-	if err := reviewpkg.Fetch(ctx, carolDeps.client, false); err != nil {
+	if err := reviewpkg.Fetch(ctx, carolDeps.client); err != nil {
 		t.Fatalf("carol Fetch reviews round 2: %v", err)
 	}
 	if err := runReviewStart(ctx, carolDeps, "X.1"); err != nil {
@@ -1238,7 +1238,7 @@ func TestFullParallelReviewScenario(t *testing.T) {
 	if err := bobDeps.client.Fetch(ctx); err != nil {
 		t.Fatalf("bob fetch: %v", err)
 	}
-	if err := reviewpkg.Fetch(ctx, bobDeps.client, false); err != nil {
+	if err := reviewpkg.Fetch(ctx, bobDeps.client); err != nil {
 		t.Fatalf("bob Fetch reviews: %v", err)
 	}
 
@@ -1310,7 +1310,7 @@ func TestFullParallelReviewScenario(t *testing.T) {
 	}
 
 	// Carol fetches and starts + approves the integration review.
-	if err := reviewpkg.Fetch(ctx, carolDeps.client, false); err != nil {
+	if err := reviewpkg.Fetch(ctx, carolDeps.client); err != nil {
 		t.Fatalf("carol Fetch reviews for X: %v", err)
 	}
 	run(carolDir, "fetch", "origin") // get updated X@feat@big-feature
@@ -1322,7 +1322,7 @@ func TestFullParallelReviewScenario(t *testing.T) {
 	}
 
 	// Alice fetches refs, checks ChildrenAllMerged, then squash merges into main.
-	if err := reviewpkg.Fetch(ctx, aliceDeps.client, false); err != nil {
+	if err := reviewpkg.Fetch(ctx, aliceDeps.client); err != nil {
 		t.Fatalf("alice Fetch reviews for X close: %v", err)
 	}
 	states, _, err := branch.List(ctx, aliceDeps.client)

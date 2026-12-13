@@ -1,9 +1,7 @@
 package review
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -11,6 +9,7 @@ import (
 	"time"
 
 	"github.com/piprim/git-zf/git"
+	"github.com/piprim/git-zf/internal/chain"
 )
 
 // ErrLegacyReview is returned for a review ref that points at a JSON blob, the
@@ -18,42 +17,25 @@ import (
 // migrated: `git zf review request` replaces it.
 var ErrLegacyReview = errors.New("review ref uses the old blob format")
 
+// family is what the reviews share with the other chains keyed by slug.
+var family = chain.Family{Refs: git.ReviewRefs, Legacy: ErrLegacyReview, Label: "review %s", Merge: mergePayload}
+
 // marshalOp fills the fields every op written by this clone shares (V, At,
 // Author) and returns the op.json bytes.
 func marshalOp(ctx context.Context, c *git.Client, op *Op) ([]byte, error) {
 	author, _ := c.ConfigUser(ctx)
 	op.V, op.At, op.Author = OpVersion, time.Now().UTC().Format(time.RFC3339), author
 
-	// The author is "Name <email>": keep the angle brackets readable.
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(op); err != nil {
-		return nil, fmt.Errorf("marshal %s op: %w", op.Type, err)
-	}
-
-	return bytes.TrimSpace(buf.Bytes()), nil
+	return chain.Encode(op.Type, op) //nolint:wrapcheck // names the op already
 }
 
 // Load reads the review chain of slug and folds it. It returns (nil, nil) when
 // the issue has no review, and ErrLegacyReview when the ref is a blob.
 // Malformed commits are skipped and named in State.Warnings.
 func Load(ctx context.Context, c *git.Client, slug string) (*State, error) {
-	kind, err := c.ChainRefKind(ctx, git.ReviewRefs, slug)
-	if err != nil {
-		return nil, fmt.Errorf("read review %s: %w", slug, err)
-	}
-
-	switch kind {
-	case git.ChainAbsent:
-		return nil, nil
-	case git.ChainLegacy:
-		return nil, fmt.Errorf("review %s: %w", slug, ErrLegacyReview)
-	}
-
-	commits, err := c.ReadChainCommits(ctx, git.ReviewRefs, slug)
-	if err != nil {
-		return nil, fmt.Errorf("read review %s: %w", slug, err)
+	commits, err := family.Read(ctx, c, slug)
+	if err != nil || commits == nil {
+		return nil, err //nolint:wrapcheck // names the review already
 	}
 
 	st := foldCommits(slug, commits)
@@ -64,15 +46,7 @@ func Load(ctx context.Context, c *git.Client, slug string) (*State, error) {
 // foldCommits decodes the commits of slug's chain and folds them. Malformed
 // commits are skipped and named in State.Warnings.
 func foldCommits(slug string, commits []git.ChainCommit) State {
-	ops := make([]Op, 0, len(commits))
-	var warnings []string
-	for _, commit := range commits {
-		op, ok := DecodeOp(commit.ID, commit.Parents, commit.Payload)
-		if !ok {
-			warnings = append(warnings, fmt.Sprintf("WARN: review %s: skipping malformed op %s", slug, commit.ID))
-		}
-		ops = append(ops, op)
-	}
+	ops, warnings := chain.Decode(family.Name(slug), commits, DecodeOp)
 
 	st := Fold(slug, ops)
 	st.Warnings = warnings
@@ -182,41 +156,31 @@ func mergePayload(ctx context.Context, c *git.Client) ([]byte, error) {
 }
 
 // Fetch fetches the remote's review chains and reconciles the local ones with
-// them, merging diverged chains. silent prints nothing, for use in hooks.
-// No-op without a remote.
+// them, merging diverged chains. No-op without a remote.
 //
 // A failed fetch still reconciles: a review lock must not go unseen for lack
 // of network. The fetch error is returned after.
-func Fetch(ctx context.Context, c *git.Client, silent bool) error {
-	payload, err := mergePayload(ctx, c)
-	if err != nil {
-		return err
-	}
+func Fetch(ctx context.Context, c *git.Client) error {
+	return family.Fetch(ctx, c, false) //nolint:wrapcheck // names the family already
+}
 
-	return c.FetchChains(ctx, git.ReviewRefs, payload, silent) //nolint:wrapcheck // names the family already
+// FetchQuiet is Fetch printing nothing, git's error block included: the
+// caller words the failure.
+func FetchQuiet(ctx context.Context, c *git.Client) error {
+	return family.Fetch(ctx, c, true) //nolint:wrapcheck // names the family already
 }
 
 // Push pushes the review chain of slug. A rejected push (someone pushed
 // first) triggers one fetch, merge and retry. No-op without a remote.
 func Push(ctx context.Context, c *git.Client, slug string) error {
-	payload, err := mergePayload(ctx, c)
-	if err != nil {
-		return err
-	}
-
-	return c.PushChain(ctx, git.ReviewRefs, slug, payload) //nolint:wrapcheck // names the family already
+	return family.Push(ctx, c, slug) //nolint:wrapcheck // names the family already
 }
 
 // Sync fetches and reconciles every review, then pushes the chains the remote
 // does not have yet: an op whose push failed earlier goes out here. No-op
 // without a remote.
 func Sync(ctx context.Context, c *git.Client) error {
-	payload, err := mergePayload(ctx, c)
-	if err != nil {
-		return err
-	}
-
-	return c.SyncChains(ctx, git.ReviewRefs, payload) //nolint:wrapcheck // names the family already
+	return family.Sync(ctx, c) //nolint:wrapcheck // names the family already
 }
 
 // What SignatureState reports for an op commit.

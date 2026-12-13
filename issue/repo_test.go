@@ -1,6 +1,8 @@
 package issue
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -747,6 +749,108 @@ func TestCreate_AssignWithoutIdentity(t *testing.T) {
 	t.Run("the issue is unassigned", func(t *testing.T) {
 		if mine.Assignee != "" {
 			t.Errorf("Assignee = %q, want empty", mine.Assignee)
+		}
+	})
+}
+
+func TestCreate_KeepsBracketsInOpJSON(t *testing.T) {
+	t.Parallel()
+
+	c, ctx := newRepo(t, "alice", ""), t.Context()
+
+	rec, err := Create(ctx, c, NewIssue{Title: "A & B <c>", BranchType: "fix"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	raw := runGit(t, c.WorkingTreeRoot(), "show", "refs/zf/issues/"+rec.ID+":op.json")
+
+	t.Run("op.json holds them as typed", func(t *testing.T) {
+		for _, want := range []string{`"author":"alice <alice@test.com>"`, `"title":"A & B <c>"`} {
+			if !strings.Contains(raw, want) {
+				t.Errorf("op.json = %s, want it to hold %s", raw, want)
+			}
+		}
+	})
+
+	t.Run("the record reads them back", func(t *testing.T) {
+		if rec.Title != "A & B <c>" || rec.Author != "alice <alice@test.com>" {
+			t.Errorf("Title, Author = %q, %q", rec.Title, rec.Author)
+		}
+	})
+
+	t.Run("an op an older binary escaped reads the same", func(t *testing.T) {
+		// json.Marshal escapes <, > and &, as marshalOp did before.
+		old, err := json.Marshal(Op{
+			V: OpVersion, Type: OpSetTitle, At: "2026-01-01T00:00:00Z",
+			Author: "bob <bob@test.com>", Value: "X & Y <z>",
+		})
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		if bytes.ContainsAny(old, "<>&") {
+			t.Fatalf("the payload is not escaped: %s", old)
+		}
+		if _, err := c.AppendChainCommit(ctx, git.IssueRefs, rec.ID, old, OpSetTitle, false); err != nil {
+			t.Fatalf("AppendChainCommit: %v", err)
+		}
+
+		got, err := Load(ctx, c, rec.ID)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if got.Title != "X & Y <z>" || len(got.Warnings) != 0 {
+			t.Errorf("Title = %q, Warnings = %q", got.Title, got.Warnings)
+		}
+	})
+}
+
+func TestList_ARefThatIsNotARootIsNotDecoded(t *testing.T) {
+	t.Parallel()
+
+	c, ctx := newRepo(t, "alice", ""), t.Context()
+
+	good, err := Create(ctx, c, NewIssue{Title: "Good", BranchType: "fix"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	junk, err := c.AppendChainCommit(ctx, git.IssueRefs, good.ID, []byte(`{not json`), "junk", false)
+	if err != nil {
+		t.Fatalf("AppendChainCommit: %v", err)
+	}
+	if err := Append(ctx, c, good.ID, &Op{Type: OpAddComment, Body: "after the junk"}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	tip, err := c.ChainTip(ctx, git.IssueRefs, good.ID)
+	if err != nil {
+		t.Fatalf("ChainTip: %v", err)
+	}
+	// A ref named after a commit that is not its chain's root.
+	if err := c.PublishChainRoot(ctx, git.IssueRefs, tip, tip); err != nil {
+		t.Fatalf("PublishChainRoot: %v", err)
+	}
+
+	_, warnings, err := List(ctx, c)
+
+	t.Run("two warnings: the malformed op of the good issue, the bad ref", func(t *testing.T) {
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if len(warnings) != 2 {
+			t.Fatalf("warnings = %q, want 2", warnings)
+		}
+		if want := "WARN: issue " + good.ID + ": skipping malformed op " + junk; !slices.Contains(warnings, want) {
+			t.Errorf("warnings = %q, want %q among them", warnings, want)
+		}
+		prefix := "WARN: skipping issue ref " + tip + ":"
+		if !slices.ContainsFunc(warnings, func(w string) bool { return strings.HasPrefix(w, prefix) }) {
+			t.Errorf("warnings = %q, want one starting with %q", warnings, prefix)
+		}
+	})
+
+	t.Run("the bad ref's chain is not decoded", func(t *testing.T) {
+		prefix := "WARN: issue " + tip + ":"
+		if slices.ContainsFunc(warnings, func(w string) bool { return strings.HasPrefix(w, prefix) }) {
+			t.Errorf("warnings = %q, want none starting with %q", warnings, prefix)
 		}
 	})
 }

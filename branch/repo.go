@@ -1,7 +1,6 @@
 package branch
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/piprim/git-zf/git"
+	"github.com/piprim/git-zf/internal/chain"
 )
 
 // ErrLegacyBranch is returned for a branch ref that points at a JSON blob, the
@@ -20,21 +20,16 @@ import (
 // migrated: `git zf issue start` or `git zf issue track` replaces it.
 var ErrLegacyBranch = errors.New("branch ref uses the old blob format")
 
+// family is what the branch chains share with the other chains keyed by slug.
+var family = chain.Family{Refs: git.BranchRefs, Legacy: ErrLegacyBranch, Label: "branches of %s", Merge: mergePayload}
+
 // marshalOp fills the fields every op written by this clone shares (V, At,
 // Author) and returns the op.json bytes.
 func marshalOp(ctx context.Context, c *git.Client, op *Op) ([]byte, error) {
 	author, _ := c.ConfigUser(ctx)
 	op.V, op.At, op.Author = OpVersion, time.Now().UTC().Format(time.RFC3339), author
 
-	// The author is "Name <email>": keep the angle brackets readable.
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(op); err != nil {
-		return nil, fmt.Errorf("marshal %s op: %w", op.Type, err)
-	}
-
-	return bytes.TrimSpace(buf.Bytes()), nil
+	return chain.Encode(op.Type, op) //nolint:wrapcheck // names the op already
 }
 
 // mergePayload is the op.json of the commit that joins two diverged chains.
@@ -52,15 +47,7 @@ func warnf(c *git.Client, format string, args ...any) {
 // foldCommits decodes the commits of slug's chain and folds them. Malformed
 // commits are skipped and named in State.Warnings.
 func foldCommits(slug string, commits []git.ChainCommit) State {
-	ops := make([]Op, 0, len(commits))
-	var warnings []string
-	for _, commit := range commits {
-		op, ok := DecodeOp(commit.ID, commit.Parents, commit.Payload)
-		if !ok {
-			warnings = append(warnings, fmt.Sprintf("WARN: branches of %s: skipping malformed op %s", slug, commit.ID))
-		}
-		ops = append(ops, op)
-	}
+	ops, warnings := chain.Decode(family.Name(slug), commits, DecodeOp)
 
 	st := Fold(slug, ops)
 	st.Warnings = warnings
@@ -72,21 +59,9 @@ func foldCommits(slug string, commits []git.ChainCommit) State {
 // (nil, nil) when the issue has no chain, and ErrLegacyBranch when the ref is
 // a blob.
 func Load(ctx context.Context, c *git.Client, slug string) (*State, error) {
-	kind, err := c.ChainRefKind(ctx, git.BranchRefs, slug)
-	if err != nil {
-		return nil, fmt.Errorf("read branches of %s: %w", slug, err)
-	}
-
-	switch kind {
-	case git.ChainAbsent:
-		return nil, nil
-	case git.ChainLegacy:
-		return nil, fmt.Errorf("branches of %s: %w", slug, ErrLegacyBranch)
-	}
-
-	commits, err := c.ReadChainCommits(ctx, git.BranchRefs, slug)
-	if err != nil {
-		return nil, fmt.Errorf("read branches of %s: %w", slug, err)
+	commits, err := family.Read(ctx, c, slug)
+	if err != nil || commits == nil {
+		return nil, err //nolint:wrapcheck // names the branches already
 	}
 
 	st := foldCommits(slug, commits)
@@ -285,19 +260,14 @@ func SetStatus(ctx context.Context, c *git.Client, slug, branchName, status stri
 // Fetch fetches the remote's branch chains and reconciles the local ones with
 // them, merging diverged chains. A local blob ref is replaced by the remote
 // chain when the remote has one. No-op without a remote.
-func Fetch(ctx context.Context, c *git.Client) error { return fetch(ctx, c, false) }
+func Fetch(ctx context.Context, c *git.Client) error {
+	return family.Fetch(ctx, c, false) //nolint:wrapcheck // names the family already
+}
 
 // FetchQuiet is Fetch printing nothing, git's error block included: the
 // caller words the failure.
-func FetchQuiet(ctx context.Context, c *git.Client) error { return fetch(ctx, c, true) }
-
-func fetch(ctx context.Context, c *git.Client, silent bool) error {
-	payload, err := mergePayload(ctx, c)
-	if err != nil {
-		return err
-	}
-
-	return c.FetchChains(ctx, git.BranchRefs, payload, silent) //nolint:wrapcheck // names the family already
+func FetchQuiet(ctx context.Context, c *git.Client) error {
+	return family.Fetch(ctx, c, true) //nolint:wrapcheck // names the family already
 }
 
 // Reconcile brings the local chains up to date with what the last fetch saw
@@ -319,12 +289,7 @@ func Reconcile(ctx context.Context, c *git.Client) error {
 // Push pushes the branch chain of slug. A rejected push (someone pushed
 // first) triggers one fetch, merge and retry. No-op without a remote.
 func Push(ctx context.Context, c *git.Client, slug string) error {
-	payload, err := mergePayload(ctx, c)
-	if err != nil {
-		return err
-	}
-
-	err = c.PushChain(ctx, git.BranchRefs, slug, payload)
+	err := family.Push(ctx, c, slug)
 	if err == nil {
 		return nil
 	}
@@ -345,10 +310,5 @@ func Push(ctx context.Context, c *git.Client, slug string) error {
 // remote does not have yet: an op whose push failed earlier goes out here.
 // No-op without a remote.
 func Sync(ctx context.Context, c *git.Client) error {
-	payload, err := mergePayload(ctx, c)
-	if err != nil {
-		return err
-	}
-
-	return c.SyncChains(ctx, git.BranchRefs, payload) //nolint:wrapcheck // names the family already
+	return family.Sync(ctx, c) //nolint:wrapcheck // names the family already
 }

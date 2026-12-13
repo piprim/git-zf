@@ -282,7 +282,9 @@ Reviews stored in the repository (`refs/zf/reviews/*`) share the chain plumbing
 of the issues (`git/chain_ref.go`, `git/chain_ref_sync.go`, parameterized by
 `git.IssueRefs` / `git.ReviewRefs`) and are tested at the same levels:
 
-- `internal/chain/chain_test.go` — the op ordering both folds use.
+- `internal/chain/chain_test.go` — the op ordering the three folds use.
+- `internal/chain/glue_test.go` — `Encode`, `Decode`, `Family.Read`: the glue
+  the families share between a fold and the git plumbing.
 - `review/record_test.go` — the fold (pure, no git), including the concurrent
   cases.
 - `git/chain_ref_test.go` — the review namespace, tracking refs under
@@ -445,7 +447,7 @@ only, never the tracker, no `Load` or `branch.Find`. The screen is
 loop talks to it through `homePrompter`, scripted in the tests. `s` is a mode
 of the model (the files as `tui.StatusPanel` groups them), `r` is
 `refreshHome`: the quiet fetches (`git.Client.FetchQuiet`, `issue.FetchQuiet`,
-`branch.FetchQuiet`, `review.Fetch` silent) and one warning line when the
+`branch.FetchQuiet`, `review.FetchQuiet`) and one warning line when the
 remote is down. On the home menu Esc does nothing and q quits. No TTY on
 stdin → the help alone, checked before the repository; a TTY outside a
 repository → `not a git repository` on stderr, then the help.
@@ -453,7 +455,7 @@ repository → `not a git repository` on stderr, then the help.
     mise exec -- go test ./git/... -run "TestParseBranchHeaders|TestStatus$|FetchQuiet" -v
     mise exec -- go test ./tui/... -run "TestCountStatus|TestHomeModel" -v
     mise exec -- go test ./cmd/ -run "^TestRunHome|TestGatherHome|TestHomeEntries|TestRefreshHome|^TestGetRootCmd_menu" -v
-    mise exec -- go test ./issue/... ./branch/... -run "FetchQuiet" -v
+    mise exec -- go test ./issue/... ./branch/... ./review/... -run "FetchQuiet" -v
 
 Every command returns to the home screen: the issue table, the branch table
 and the log close on q, and on Esc once nothing is left to dismiss (an armed
@@ -789,7 +791,7 @@ Main packages under `github.com/piprim/git-zf`:
       mise exec -- go test ./cmd/ -run "^TestImport" -v
 - **`tui/`** — TUI form logic using `github.com/charmbracelet/huh`.
 - **`git/`** — Thin wrappers around `go-git` and the git CLI, including the commit-chain plumbing (`chain_ref.go`).
-- **`branch/`**, **`issue/`**, **`review/`** — what git-zf records in the repository, one chain family each under `refs/zf/`: a pure fold (`record.go`) and the git glue (`repo.go`). There is no database.
+- **`branch/`**, **`issue/`**, **`review/`** — what git-zf records in the repository, one chain family each under `refs/zf/`: a pure fold (`record.go`) and the git glue (`repo.go`). What the three share lives in `internal/chain` (`Order`, `Encode`, `Decode`, and `Family` for the two families keyed by slug). There is no database.
 
 ## Configuration
 

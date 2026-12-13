@@ -1,5 +1,6 @@
-// Package chain orders the ops of a commit chain (refs/zf/issues/*,
-// refs/zf/reviews/*) the same way on every clone.
+// Package chain holds what the chain families (refs/zf/branches/*,
+// refs/zf/issues/*, refs/zf/reviews/*) share: the order of their ops, the
+// same on every clone, and the glue between a fold and the git plumbing.
 package chain
 
 import (

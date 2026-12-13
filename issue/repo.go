@@ -2,7 +2,6 @@ package issue
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/piprim/git-zf/git"
+	"github.com/piprim/git-zf/internal/chain"
 )
 
 // minPrefixLen is the shortest ID prefix Resolve accepts.
@@ -26,12 +26,7 @@ func marshalOp(ctx context.Context, c *git.Client, op *Op) ([]byte, error) {
 	author, _ := c.ConfigUser(ctx)
 	op.V, op.At, op.Author = OpVersion, time.Now().UTC().Format(time.RFC3339Nano), author
 
-	payload, err := json.Marshal(op)
-	if err != nil {
-		return nil, fmt.Errorf("marshal %s op: %w", op.Type, err)
-	}
-
-	return payload, nil
+	return chain.Encode(op.Type, op) //nolint:wrapcheck // names the op already
 }
 
 // NewIssue is the input of Create.
@@ -122,22 +117,12 @@ func Append(ctx context.Context, c *git.Client, id string, op *Op) error {
 // them is a root named id: the ref does not name its chain's root. Malformed
 // commits are skipped and named in warnings and in Record.Warnings.
 func foldCommits(id string, commits []git.ChainCommit) (rec Record, warnings []string, ok bool) {
-	ops := make([]Op, 0, len(commits))
-	for _, commit := range commits {
-		if commit.ID == id && len(commit.Parents) == 0 {
-			ok = true
-		}
-
-		op, decoded := DecodeOp(commit.ID, commit.Parents, commit.Payload)
-		if !decoded {
-			warnings = append(warnings, fmt.Sprintf("WARN: issue %s: skipping malformed op %s", id, commit.ID))
-		}
-		ops = append(ops, op)
-	}
-
-	if !ok {
+	isRoot := func(commit git.ChainCommit) bool { return commit.ID == id && len(commit.Parents) == 0 }
+	if !slices.ContainsFunc(commits, isRoot) {
 		return Record{}, nil, false
 	}
+
+	ops, warnings := chain.Decode("issue "+id, commits, DecodeOp)
 
 	rec = Fold(id, ops)
 	rec.Warnings = warnings

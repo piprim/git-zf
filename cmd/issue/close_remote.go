@@ -153,7 +153,7 @@ func takeRemote(ctx context.Context, tree *git.Client, offer *RemoteOffer) error
 func afterTakingRemote(ctx context.Context, c *git.Client, picked *branch.Row) string {
 	const plain = "Look at them, then run the close again."
 
-	_ = reviewpkg.Fetch(ctx, c, true)
+	_ = reviewpkg.FetchQuiet(ctx, c)
 	st, err := reviewpkg.Load(ctx, c, picked.IssueSlug)
 	if err != nil || st == nil || st.Closed || st.Status != reviewpkg.StatusApproved {
 		return plain
