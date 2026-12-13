@@ -1022,6 +1022,8 @@ func TestCommitCmd_PushFlags(t *testing.T) {
 		},
 		"--no-push leaves the origin behind":          {flags: []string{"--no-push"}},
 		"--push pushes the commit without a question": {flags: []string{"--push"}, wantPushed: true},
+		// Without it the proposal would ask, which fails with no terminal.
+		"-y leaves the origin behind without a question": {flags: []string{"-y"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, _ := newIssueRepo(t)

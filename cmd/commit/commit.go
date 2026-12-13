@@ -81,6 +81,7 @@ push of a feature branch the forge may be offered a pull request.`
 
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		in.issueGiven = cmd.Flags().Changed("issue")
+		in.yes = opts.Skip
 
 		return c.runE(cmd, commitOptions(cmd, opts), in)
 	}
@@ -104,6 +105,7 @@ func commitOptions(cmd *cobra.Command, opts tui.CommitOption) tui.CommitOption {
 // options.
 type commitInput struct {
 	push       cmdutil.PushFlags
+	yes        bool   // -y itself, not the Skip the other options imply: the push proposal asks nothing
 	issueGiven bool   // --issue was passed, even empty
 	issue      string // its raw value
 }
@@ -168,7 +170,7 @@ func (c Commit) runE(cmd *cobra.Command, flags tui.CommitOption, in commitInput)
 		return fmt.Errorf("failed to commit: %w", err)
 	}
 
-	return proposeCommitPush(cmd, client, c.appConfig, in.push)
+	return proposeCommitPush(cmd.Context(), client, c.appConfig, in)
 }
 
 // issueFlag is what --issue asks for on the current branch. The zero value
@@ -251,8 +253,8 @@ func (f issueFlag) store(ctx context.Context, c *git.Client) error {
 
 // proposeCommitPush offers to push the current branch after a successful commit,
 // enriched (on a git-zf issue branch) with a merge-vs-parent preview.
-func proposeCommitPush(cmd *cobra.Command, client *git.Client, cfg *config.AppConfig, pf cmdutil.PushFlags) error {
-	skip, auto, err := pushflow.ResolveFlags(pf.Push, pf.NoPush, cfg.Push.Propose)
+func proposeCommitPush(ctx context.Context, client *git.Client, cfg *config.AppConfig, in commitInput) error {
+	skip, auto, err := pushflow.ResolveFlags(in.push.Push, in.push.NoPush, cfg.Push.Propose)
 	if err != nil {
 		return err
 	}
@@ -262,15 +264,13 @@ func proposeCommitPush(cmd *cobra.Command, client *git.Client, cfg *config.AppCo
 		return nil // detached/unknown HEAD → nothing to offer
 	}
 
-	parent, includeMerge := resolveCommitMergeParent(cmd.Context(), client, branchName, cfg.Branch.Base)
+	parent, includeMerge := resolveCommitMergeParent(ctx, client, branchName, cfg.Branch.Base)
 
-	yes, _ := cmd.Flags().GetBool("yes")
-
-	return pushflow.Propose(cmd.Context(), client, pushflow.Opts{
+	return pushflow.Propose(ctx, client, pushflow.Opts{
 		Branch:              branchName,
 		Skip:                skip,
 		AutoConfirm:         auto,
-		NonInteractive:      yes,
+		NonInteractive:      in.yes,
 		IncludeMergePreview: includeMerge,
 		Parent:              parent,
 		PullRequest: pullRequestOffer(client, cfg, branchName,
