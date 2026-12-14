@@ -80,6 +80,24 @@ confirmation. Every key is optional: the built-in defaults apply where a
 file says nothing. The [configuration](../reference/configuration.md) page
 lists every key.
 
+## Shorter commands
+
+git-zf has no aliases of its own: git's do the job. An alias whose value
+starts with `zf` runs a git-zf command, without the `zf`:
+
+```
+$ git config --global alias.is 'zf issue start'
+$ git config --global alias.ic 'zf issue close'
+$ git config --global alias.bc 'zf branch close'
+$ git config --global alias.rs 'zf review start'
+```
+
+`git ic 42` then runs `git zf issue close 42`: arguments and flags are
+passed on as typed. The letters are yours to choose. Initials collide
+(`is` could as well be `issue show` or `issue sync`, `rs` `review status`),
+so keep them for the commands you type most. git ignores an alias named
+like one of its own commands.
+
 ## Where next
 
 - [Issues and branches](../concepts/issues-and-branches.md): the two things
