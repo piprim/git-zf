@@ -17,7 +17,9 @@ branch. All three compose the final commit through the commitizen form.
   commit lands (form abort, hook rejection, signing failure) rolls the
   feature branch back to its original tip.
 - **Squash**: no submodules involved and you want plain `git merge --squash`
-  semantics, with fewer git operations.
+  semantics, with fewer git operations. Leaving the commit form or a failed
+  commit leaves the staged changes on the base branch for inspection, unless
+  the source was materialized from the remote (which discards them).
 - **Classic**: you want the feature's full commit history on the base branch
   behind a merge commit, for large features, a bisect surface or an audit
   trail. It refuses to merge into a local base that has diverged from the

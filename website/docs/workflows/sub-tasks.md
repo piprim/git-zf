@@ -23,8 +23,9 @@ A sub-task then:
 - gets parent drift merged in by `git zf review sync`: it merges
   `<remote>/<parent>` into the sub-task branch you pick, and aborts and
   reports a conflict there;
-- must be closed before its parent can be closed: `issue close` refuses a
-  parent with open sub-tasks.
+- must have every one of its branches merged before its parent can be closed:
+  `issue close` refuses a parent until every sub-task branch is `merged`,
+  abandoned (`closed`) sub-task branches included.
 
 The parent relation is recorded on the branch's chain under
 `refs/zf/branches/<slug>`, so every clone has it.

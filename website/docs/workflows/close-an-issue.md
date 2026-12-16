@@ -25,32 +25,56 @@ branch holds nothing your local one lacks: see
 1. **The review.** A branch whose review is `in_review` or
    `changes_requested` is refused. An approved one is merged only when its
    tip is the approved commit: see
-   [the review at close](#the-review-at-close). A parent issue with open
-   [sub-tasks](sub-tasks.md) is refused.
+   [the review at close](#the-review-at-close). A parent issue is refused
+   until every branch of every [sub-task](sub-tasks.md) is `merged`,
+   including abandoned (`closed`) sub-task branches.
 2. **Conflict dry-run** with `git merge-tree` against the target. The target
    is the parent branch for a sub-task, otherwise the configured base;
    `--base <branch>` overrides it. Conflicts abort the command before
    anything is touched.
-3. **Pick a merge strategy**, Rebase (the default), Squash or Classic, and
-   compose the final commit in the commitizen form, pre-filled from the
-   issue. See [merge strategies](../reference/merge-strategies.md) for
-   which to pick.
-4. **Confirm.** The branch is recorded as `merged` on its chain, which is
-   pushed. An issue stored in the repository is closed there too, and
-   pushed.
-5. **Tracker status** picker, if a tracker is configured, or skip.
-6. **Worktree removal**, if the branch was started in one. Never forced: a
+3. **Pick a merge strategy**, Rebase (the default), Squash or Classic. See
+   [merge strategies](../reference/merge-strategies.md) for which to pick.
+4. **Confirm** the merge.
+5. **Compose the final commit** in the commitizen form, pre-filled from the
+   issue (a pull request merged by the forge has no commit form). Leaving
+   the form or a failed commit restores the feature branch to its original
+   tip for Rebase, runs `git merge --abort` for Classic, and leaves staged
+   changes on the base branch for Squash (unless the branch was materialized
+   from the remote, which discards them).
+6. **Record and close.** Once the merge lands, the branch is recorded as
+   `merged` on its chain, which is pushed, and an issue stored in the
+   repository is closed there too and pushed. With the issue mirror on, an
+   issue born in the tracker is not closed directly: a reconcile makes it
+   follow the tracker status picked below (picking a status that keeps it
+   open, or skipping the picker, leaves it open in the repository).
+7. **Tracker status** picker, when a tracker is configured and the branch
+   was started for an issue from the tracker, or skip.
+8. **Worktree removal**, if the branch was started in one. Never forced: a
    worktree with modified or untracked files is left in place. A `cd` hint
    back to the main checkout is printed when you ran the command from
    inside the removed worktree.
-7. **Branch deletion**, locally and on the remote, then a push proposal. A
-   branch still held by a kept worktree is not deleted.
+9. **Branch deletion**, locally and on the remote, then a push proposal. For
+   a branch still held by a kept worktree, confirming deletion keeps the
+   local branch with a warning while the remote branch is still deleted.
 
 :::warning
 Classic deletes the branch with `git branch -d`. Squash and Rebase need
 `-D`, since neither preserves ancestry: once confirmed, the feature branch
 is gone, and only the merged commit remains.
 :::
+
+With Rebase, if the commit lands on the feature branch but the local base
+cannot fast-forward to it, the close prints the command to land it manually
+and exits without an error. Recording `merged`, closing the repository
+issue, updating the tracker, worktree removal, branch deletion and the push
+proposal are skipped; an approved review is still marked closed.
+
+Once the merge lands, a failure to record or push the branch, close or push
+the repository issue, update the tracker, close the review, remove the
+worktree or delete the branch prints a warning and does not stop the close
+(it still ends with `merged into … and closed`), so read the warnings. A
+confirmed push of the base branch that fails does return an error after that
+line.
 
 ### When the remote branch moved
 
@@ -109,8 +133,10 @@ The review of an issue covers one branch, the one submitted with
 held by it, and leaves the review open.
 
 For the reviewed branch, nothing is merged while the review is `in_review`
-(wait for the decision, `git zf review list` shows it) or
-`changes_requested` (fix, push, `git zf review request` for the next round).
+(wait for the decision; `git zf review list` shows `in_review` and `approved`
+reviews only) or `changes_requested` (it leaves `review list`; run
+`git zf review status` to read the decision and reason, then fix, push, and
+run `git zf review request` for the next round).
 Once approved, the close compares the tip of your local branch with the
 approved commit and changes nothing when it refuses:
 
@@ -132,7 +158,7 @@ each approval with its signature state; the reviewer signs a new round.
 
 The picker also lists branches started in another clone, known from the
 fetched `refs/zf/branches/*` chains, so a teammate can close an issue they
-did not start: the branch is materialized from `origin/<branch>`.
+did not start: the branch is materialized from `<remote>/<branch>`.
 
 Closing works from inside a linked worktree. Rebase runs its steps in the
 worktree holding the branch and fast-forwards the base from the main
@@ -174,12 +200,23 @@ $ git zf branch merge
 
 Pick a local or remote-only branch and merge it into the current branch
 with one of the same strategies, then offer to delete the source, locally
-and on the remote, and propose a push. Issue branches are refused: use
-`git zf issue close` for those, so the review, tracker and record steps
-still run. A source branch checked out in another working tree is merged in
-place; when that tree is a linked worktree you are offered to remove it
-after the commit lands (the main checkout is never removed). A branch held
-by a stale worktree entry is refused with a `git worktree prune` hint.
+and on the remote, and propose a push. The remote and branch chains are
+fetched first (no remote is no error; when the remote does not answer,
+nothing is merged, whatever the strategy). A local source whose remote
+branch holds commits it lacks is refused with the command to take them and
+no interactive fast-forward or merge offer, unlike `issue close`; a
+remote-only source is created at the remote tip and skips that check. Issue
+branches are refused: use `git zf issue close` for those, so the review,
+tracker and record steps still run. A source branch checked out in another
+working tree is merged in place; when that tree is a linked worktree you
+are offered to remove it after the commit lands (the main checkout is never
+removed), and confirming deletion for a source held by a kept worktree
+keeps the local branch with a warning while still deleting the remote
+branch. A branch held by a stale worktree entry is refused with a
+`git worktree prune` hint. With Rebase, if the commit lands on the source
+and the current branch cannot fast-forward to it, the merge prints the
+manual fast-forward command and exits without an error, skipping worktree
+removal, source deletion and the push proposal.
 
 ## Commands used
 
