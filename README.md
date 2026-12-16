@@ -11,7 +11,8 @@ a branch after an issue, `git zf commit` composes a commitizen-style message
 pre-filled from it (and, with a local command of your choice set in `ai-cmd`,
 `ctrl+g` asks it to write the message from the diff), `git zf review request` submits the branch for a peer
 review, and `git zf issue close` merges it into the base with the strategy you
-pick. Every command is interactive by default, and every prompt has a flag.
+pick. Workflow commands ask for what they need interactively, and passing a flag
+skips the matching prompt.
 
 git-zf's screens stay in the top half of the terminal and the bottom half is
 an ordinary terminal: the forms open there, and what a commit, a push or a
@@ -21,14 +22,16 @@ split off.
 
 Everything git-zf records lives in the repository, under `refs/zf/`, as chains
 of commits: the issues when there is no tracker, the branches in progress and
-the reviews. There is no database and no server. A fresh clone sees the whole
-backlog after `git fetch`, and two people acting at once are merged, never
-overwritten.
+the reviews. There is no database and no server. A fresh clone loads the whole
+backlog with `git zf issue sync` (or `r` on the home screen), and two people
+acting at once are merged, never overwritten.
 
 With a tracker configured, git-zf talks to Redmine, GitHub or Forgejo/Gitea:
 it lists their issues, moves them through their statuses, and can mirror a
-project's issues with the ones in the repository. On GitHub and Forgejo it
-also opens and merges pull requests.
+project's issues with the ones in the repository (if both sides edited the same
+title or description, the repository's text wins and replaces the tracker's,
+with a warning quoting what the tracker had). On GitHub and Forgejo it also
+opens and merges pull requests.
 
 ## Install
 
@@ -54,7 +57,9 @@ Both put `git-zf` in Go's bin directory (`go env GOBIN`, else `GOPATH/bin`),
 which must be on your `PATH`. `make install` warns when an older `git-zf`
 would run instead. On Windows, run it from Git Bash.
 Check with `git zf version`. Then, once per repository, run `git zf init`:
-a plain `git fetch` then brings the issues, reviews and branch records.
+a plain `git fetch` then fetches the remote tracking refs for issues, reviews
+and branch records, which `git zf issue sync`, `r` on the home screen, or
+commands that fetch them reconcile locally.
 
 ## Documentation
 
