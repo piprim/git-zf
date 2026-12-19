@@ -2806,3 +2806,57 @@ func TestClose_ByBranchName(t *testing.T) {
 		}
 	})
 }
+
+// The merge target is checked out in a linked worktree: the close stops
+// before any commit, records nothing and leaves the approved review open.
+func TestClose_TargetHeldByAnotherWorktree(t *testing.T) {
+	t.Parallel()
+
+	const feature = "ABC-1@feat@add-thing"
+	rig := newCloseRig(t)
+	seedReviewRef(t, rig, "ABC-1", reviewpkg.StatusApproved, 1)
+	tip := func() string {
+		out, err := exec.CommandContext(t.Context(), "git", "-C", rig.dir, "rev-parse", feature).Output()
+		if err != nil {
+			t.Fatalf("rev-parse: %v", err)
+		}
+
+		return strings.TrimSpace(string(out))
+	}
+	origTip := tip()
+	for _, args := range [][]string{
+		{"checkout", "-q", feature},
+		{"worktree", "add", "-q", filepath.Join(t.TempDir(), "repo--main"), "main"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", rig.dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	p := &scriptedPrompter{
+		Branch: rig.pickedBranchRow(), Strategy: commitpkg.MergeStrategyRebase, Confirm: true,
+		Message: []byte("feat(thing): close ABC-1\n"),
+	}
+
+	err := runClose(t.Context(), rig.deps(), p)
+
+	t.Run("the close is refused", func(t *testing.T) {
+		if err == nil || !strings.Contains(err.Error(), "is checked out in the worktree") {
+			t.Fatalf("err = %v, want the held-target refusal", err)
+		}
+	})
+	t.Run("feature still at its original tip", func(t *testing.T) {
+		if got := tip(); got != origTip {
+			t.Fatalf("feature = %s, want %s", got, origTip)
+		}
+	})
+	t.Run("the branch is still in progress", func(t *testing.T) {
+		if got := rig.statusOf(t, feature); got != branch.StatusInProgress {
+			t.Fatalf("status = %q", got)
+		}
+	})
+	t.Run("the approved review stays open", func(t *testing.T) {
+		if st, _ := reviewpkg.Load(t.Context(), rig.client, "ABC-1"); st == nil || st.Closed {
+			t.Fatalf("review = %+v, want open", st)
+		}
+	})
+}

@@ -403,3 +403,128 @@ func TestRun_Worktree_Rebase_LocalTargetAheadOfRemoteRefuses(t *testing.T) {
 		}
 	})
 }
+
+// heldTargetRig: "feature" one commit ahead in the main tree, master checked
+// out in a linked worktree. No local strategy can check master out.
+func newHeldTargetRig(t *testing.T) (rig *engineRig, wtDir, origTip string) {
+	t.Helper()
+
+	rig = initRepo(t)
+	gitRun(t, rig.dir, "checkout", "-q", "-b", "feature")
+	writeFile(t, rig.dir, "base.txt", "base\nfeature\n")
+	gitRun(t, rig.dir, "add", "base.txt")
+	gitRun(t, rig.dir, "commit", "-m", "feat: feature work")
+	wtDir = filepath.Join(t.TempDir(), "repo--master")
+	gitRun(t, rig.dir, "worktree", "add", "-q", wtDir, "master")
+	// git lists a worktree by its resolved path (a symlinked TMPDIR).
+	if resolved, err := filepath.EvalSymlinks(wtDir); err == nil {
+		wtDir = resolved
+	}
+
+	return rig, wtDir, gitOut(t, rig.dir, "rev-parse", "feature")
+}
+
+// The target is checked out in a linked worktree the caller is not in: git
+// would refuse to check it out, for the rebase only after its commit on the
+// source. Every local strategy refuses before it asks anything.
+func TestRun_TargetHeldByAnotherWorktreeRefuses(t *testing.T) {
+	for _, strategy := range []commit.MergeStrategy{
+		commit.MergeStrategyRebase, commit.MergeStrategyClassic, commit.MergeStrategySquash,
+	} {
+		t.Run(string(strategy), func(t *testing.T) {
+			rig, wtDir, origTip := newHeldTargetRig(t)
+			prompter := &scriptedMergePrompter{
+				Strategy: strategy, Confirm: true, Message: []byte("chore: feature into master\n"),
+			}
+
+			res, err := Run(t.Context(), rig.client,
+				Params{Source: "feature", Target: "master"}, prompter, plainPrefill)
+
+			t.Run("error names the worktree and what to do in it", func(t *testing.T) {
+				if err == nil || !strings.Contains(err.Error(), wtDir) ||
+					!strings.Contains(err.Error(), "check out another branch there") {
+					t.Fatalf("err = %v, want one naming %s", err, wtDir)
+				}
+			})
+			t.Run("no deferred fast-forward", func(t *testing.T) {
+				if res.FastForwardDeferred {
+					t.Fatal("FastForwardDeferred = true, want false")
+				}
+			})
+			t.Run("no strategy was asked", func(t *testing.T) {
+				if prompter.PickStrategyCalls != 0 {
+					t.Fatalf("PickStrategy called %d times, want 0", prompter.PickStrategyCalls)
+				}
+			})
+			t.Run("no message was composed", func(t *testing.T) {
+				if prompter.ComposeTree != nil {
+					t.Fatal("ComposeMessage was called")
+				}
+			})
+			t.Run("feature still at its original tip", func(t *testing.T) {
+				if got := gitOut(t, rig.dir, "rev-parse", "feature"); got != origTip {
+					t.Fatalf("feature = %s, want %s", got, origTip)
+				}
+			})
+			t.Run("master untouched", func(t *testing.T) {
+				if got := rig.headSubject(t, "master"); got != "chore: init" {
+					t.Fatalf("master HEAD subject = %q", got)
+				}
+			})
+		})
+	}
+}
+
+func TestRun_TargetHeldByStaleWorktreeEntryRefuses(t *testing.T) {
+	rig, wtDir, origTip := newHeldTargetRig(t)
+	if err := os.RemoveAll(wtDir); err != nil {
+		t.Fatalf("remove worktree dir: %v", err)
+	}
+	prompter := &scriptedMergePrompter{
+		Strategy: commit.MergeStrategyRebase, Confirm: true, Message: []byte("chore: feature into master\n"),
+	}
+
+	_, err := Run(t.Context(), rig.client,
+		Params{Source: "feature", Target: "master"}, prompter, plainPrefill)
+
+	t.Run("error says to prune", func(t *testing.T) {
+		if err == nil || !strings.Contains(err.Error(), "git worktree prune") {
+			t.Fatalf("err = %v, want the prune hint", err)
+		}
+	})
+	t.Run("feature still at its original tip", func(t *testing.T) {
+		if got := gitOut(t, rig.dir, "rev-parse", "feature"); got != origTip {
+			t.Fatalf("feature = %s, want %s", got, origTip)
+		}
+	})
+}
+
+// Source in one linked worktree, target in another, the caller in neither.
+func TestRun_Worktree_Rebase_TargetHeldByAnotherWorktreeRefuses(t *testing.T) {
+	rig := newWorktreeRig(t)
+	origTip := gitOut(t, rig.wtDir, "rev-parse", "feature")
+	gitRun(t, rig.dir, "checkout", "-q", "-b", "elsewhere")
+	gitRun(t, rig.dir, "worktree", "add", "-q", filepath.Join(t.TempDir(), "repo--master"), "master")
+	prompter := &scriptedMergePrompter{
+		Strategy: commit.MergeStrategyRebase, Confirm: true, Message: []byte("chore: feature into master\n"),
+	}
+
+	_, err := Run(t.Context(), rig.client,
+		Params{Source: "feature", Target: "master", SourceClient: rig.src}, prompter, plainPrefill)
+
+	t.Run("refused", func(t *testing.T) {
+		if err == nil || !strings.Contains(err.Error(), "is checked out in the worktree") {
+			t.Fatalf("err = %v, want the held-target refusal", err)
+		}
+	})
+	t.Run("feature still at its original tip", func(t *testing.T) {
+		if got := gitOut(t, rig.wtDir, "rev-parse", "feature"); got != origTip {
+			t.Fatalf("feature = %s, want %s", got, origTip)
+		}
+	})
+	t.Run("source worktree clean", func(t *testing.T) {
+		if got := gitOut(t, rig.wtDir, "status", "--porcelain"); got != "" {
+			t.Fatalf("status = %q", got)
+		}
+	})
+}

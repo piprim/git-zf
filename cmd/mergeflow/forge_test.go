@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -275,6 +276,37 @@ func TestRun_Forge(t *testing.T) {
 				t.Errorf("master head = %q, want the local commit kept", got)
 			}
 		})
+	})
+}
+
+// The forge merges without the local target: one held by another worktree
+// does not stop the merge, its fast-forward is a warning.
+func TestRun_Forge_TargetHeldByAnotherWorktree(t *testing.T) {
+	rig, stderr := newForgeRig(t)
+	gitRun(t, rig.dir, "checkout", "-q", "feature")
+	gitRun(t, rig.dir, "worktree", "add", "-q", filepath.Join(t.TempDir(), "repo--master"), "master")
+	forgeMerged(t, rig)
+	ft := &fake.Tracker{PullRequests: []tracker.PullRequest{{Number: "7", Head: "feature", Base: "master"}}}
+	p := &scriptedMergePrompter{Strategy: commit.MergeStrategySquash, Confirm: true}
+
+	res, err := Run(t.Context(), rig.client, Params{
+		Source: "feature", Target: "master", PullRequest: &ForgeMerge{Forge: ft, Number: "7"},
+	}, p, plainPrefill)
+
+	t.Run("no error", func(t *testing.T) {
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	})
+	t.Run("the forge merged", func(t *testing.T) {
+		if !res.ViaForge || len(ft.RecordedMerges) != 1 {
+			t.Fatalf("result = %+v, RecordedMerges = %+v", res, ft.RecordedMerges)
+		}
+	})
+	t.Run("the fast-forward is a warning", func(t *testing.T) {
+		if !strings.Contains(stderr.String(), `warning: "master" was not fast-forwarded`) {
+			t.Fatalf("stderr = %q", stderr.String())
+		}
 	})
 }
 

@@ -95,8 +95,7 @@ func Run(ctx context.Context, client *git.Client, p Params, prompter Prompter, p
 		materialized: p.SourceMaterialized, prompter: prompter, prefill: prefill,
 	}
 
-	// The Target may not exist locally; LocalOrRemoteRef falls back to origin/<target>.
-	if err := r.mergeDryRun(ctx, client.LocalOrRemoteRef(p.Target)); err != nil {
+	if err := r.preflight(ctx, p.PullRequest != nil); err != nil {
 		return Result{}, err
 	}
 
@@ -180,4 +179,41 @@ func Run(ctx context.Context, client *git.Client, p Params, prompter Prompter, p
 	updateSubmodules()
 
 	return Result{Strategy: strategy}, nil
+}
+
+// preflight is what Run checks before it asks anything: the target is free
+// for the caller's tree to check out, and the merge has no conflict.
+func (r *run) preflight(ctx context.Context, viaForge bool) error {
+	// The forge merges without the local target, whose fast-forward is a
+	// warning there.
+	if !viaForge {
+		if err := r.targetFree(ctx); err != nil {
+			return err
+		}
+	}
+
+	// The Target may not exist locally; LocalOrRemoteRef falls back to origin/<target>.
+	return r.mergeDryRun(ctx, r.client.LocalOrRemoteRef(r.target))
+}
+
+// targetFree refuses a target checked out in a worktree other than the
+// caller's: every local strategy checks the target out there, which git
+// refuses, and the rebase only does so after it committed on the source.
+func (r *run) targetFree(ctx context.Context) error {
+	holder, err := r.client.HoldingWorktree(ctx, r.target)
+	if err != nil {
+		return fmt.Errorf("locate worktree for %q: %w", r.target, err)
+	}
+	if holder == nil || git.SamePath(holder.Path, r.client.WorkingTreeRoot()) {
+		return nil
+	}
+	if holder.Prunable {
+		return fmt.Errorf(
+			"branch %q is held by a stale worktree entry (%s): run `git worktree prune`, then retry",
+			r.target, holder.Path)
+	}
+
+	return fmt.Errorf(
+		"branch %q is checked out in the worktree %s: check out another branch there, then retry",
+		r.target, holder.Path)
 }
