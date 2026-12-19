@@ -14,7 +14,8 @@ branch. All three compose the final commit through the commitizen form.
 
 - **Rebase**: your repo has submodules, or you want a clean linear history
   with one commit per issue. The recommended default. Any failure before the
-  commit lands (form abort, hook rejection, signing failure) rolls the
+  base holds the commit (form abort, hook rejection, signing failure, a
+  fast-forward of the base that fails) rolls the
   feature branch back to its original tip.
 - **Squash**: no submodules involved and you want plain `git merge --squash`
   semantics, with fewer git operations. Leaving the commit form or a failed

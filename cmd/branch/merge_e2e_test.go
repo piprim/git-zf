@@ -610,6 +610,51 @@ func TestRunMerge_RemoteOnlySource_AbortRollsBackMaterialized(t *testing.T) {
 	})
 }
 
+// A rebase whose commit cannot land on the target merged nothing: the merge
+// fails and the branch materialized for it is removed, as on any abort. The
+// hook reports the first checkout of master (the fast-forward's) as failed.
+func TestRunMerge_RemoteOnlyRebase_FailedFastForwardRollsBackMaterialized(t *testing.T) {
+	rig := newMergeRig(t)
+	rig.addOrigin(t)
+	rig.addOriginOnlyBranch(t, "spike", "master")
+	masterTip := rig.gitOut(t, "rev-parse", "master")
+	hooks := filepath.Join(rig.dir, ".git", "hooks")
+	if err := os.MkdirAll(hooks, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	body := "#!/bin/sh\n[ \"$(git symbolic-ref --short HEAD)\" != master ] || [ -e .git/ff-failed ] || " +
+		"{ touch .git/ff-failed; exit 1; }\n"
+	//nolint:gosec // a hook must be executable
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rig.git(t, "config", "--local", "core.hooksPath", ".git/hooks")
+	p := &scriptedMergePrompter{
+		Source:   SourceBranch{Name: "spike", RemoteOnly: true},
+		Strategy: commit.MergeStrategyRebase,
+		Confirm:  true,
+		Message:  []byte("feat: spike\n"),
+	}
+
+	err := runMerge(t.Context(), rig.deps(declinePush), p)
+
+	t.Run("the merge fails saying nothing was merged", func(t *testing.T) {
+		if err == nil || !strings.Contains(err.Error(), "nothing was merged") {
+			t.Fatalf("runMerge = %v", err)
+		}
+	})
+	t.Run("master untouched", func(t *testing.T) {
+		if got := rig.gitOut(t, "rev-parse", "master"); got != masterTip {
+			t.Fatalf("master = %s, want %s", got, masterTip)
+		}
+	})
+	t.Run("materialized branch removed", func(t *testing.T) {
+		if rig.branchExists(t, "spike") {
+			t.Fatal("materialized spike should have been removed")
+		}
+	})
+}
+
 func TestRunMerge_DeletesRemoteSourceBranch(t *testing.T) {
 	rig := newMergeRig(t)
 	rig.addOrigin(t)

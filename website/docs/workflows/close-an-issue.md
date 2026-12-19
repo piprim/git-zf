@@ -63,11 +63,11 @@ Classic deletes the branch with `git branch -d`. Squash and Rebase need
 is gone, and only the merged commit remains.
 :::
 
-With Rebase, if the commit lands on the feature branch but the local base
-cannot fast-forward to it, the close prints the command to land it manually
-and exits without an error. Recording `merged`, closing the repository
-issue, updating the tracker, worktree removal, branch deletion and the push
-proposal are skipped; an approved review is still marked closed.
+With Rebase, if the commit is made on the feature branch but the local base
+cannot fast-forward to it (an untracked file in the way, for one), nothing
+was merged: the feature branch is put back at the tip it had and the close
+fails with git's reason. Nothing is recorded and an approved review stays
+open; remove the cause and run the close again.
 
 Once the merge lands, a failure to record or push the branch, close or push
 the repository issue, update the tracker, close the review, remove the
@@ -213,10 +213,10 @@ are offered to remove it after the commit lands (the main checkout is never
 removed), and confirming deletion for a source held by a kept worktree
 keeps the local branch with a warning while still deleting the remote
 branch. A branch held by a stale worktree entry is refused with a
-`git worktree prune` hint. With Rebase, if the commit lands on the source
-and the current branch cannot fast-forward to it, the merge prints the
-manual fast-forward command and exits without an error, skipping worktree
-removal, source deletion and the push proposal.
+`git worktree prune` hint. With Rebase, if the commit is made on the source
+and the current branch cannot fast-forward to it, nothing was merged: the
+source is put back at the tip it had (a source that was only on the remote
+is removed again) and the merge fails with git's reason.
 
 ## Commands used
 

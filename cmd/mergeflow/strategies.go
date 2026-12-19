@@ -69,10 +69,13 @@ func (r *run) squash(ctx context.Context) (err error) {
 
 // rebase pre-flights the working tree, performs a real rebase of source onto
 // target, soft-resets so the merged diff is staged, composes+commits, and
-// fast-forwards target. Rollback via a named-return closure: any failure
-// between the rebase and a successful commit triggers `git reset --hard
-// <featureOrigSHA>`. A post-commit FF failure is signalled with
-// errFastForwardDeferred so the caller keeps the new commit.
+// fast-forwards target. Rollback via a named-return closure: any failure after
+// the rebase triggers `git reset --hard <featureOrigSHA>` on the source, a
+// failed fast-forward of target included: a commit the target never got is not
+// a merge, and leaving it on the source would strand the caller (the branch no
+// longer at its approved commit, diverged from its remote branch). The rollback
+// outlives a canceled ctx; when it fails the error says the source was not
+// restored.
 //
 // Note: MergeRebase runs `git merge <base>` on r.src, so a conflict there would
 // leave MERGE_HEAD in the SOURCE worktree, not in the main tree — the user's own
@@ -121,12 +124,20 @@ func (r *run) rebase(ctx context.Context) (err error) {
 	}
 
 	defer func() {
-		if err == nil || errors.Is(err, errFastForwardDeferred) {
+		if err == nil {
 			return
 		}
 
-		if rbErr := r.src.ResetHard(ctx, plan.featureOrigSHA.String()); rbErr != nil {
-			err = fmt.Errorf("rollback after %w failed: %v", err, rbErr)
+		// A failed fast-forward may have left this tree on the target: never
+		// reset before the source is the branch checked out.
+		cleanupCtx := context.WithoutCancel(ctx)
+		rbErr := r.src.Checkout(cleanupCtx, r.source)
+		if rbErr == nil {
+			rbErr = r.src.ResetHard(cleanupCtx, plan.featureOrigSHA.String())
+		}
+		if rbErr != nil {
+			err = fmt.Errorf("%w\nrollback failed, %q was not restored to %.7s: %v",
+				err, r.source, plan.featureOrigSHA, rbErr)
 
 			return
 		}
@@ -151,13 +162,10 @@ func (r *run) rebase(ctx context.Context) (err error) {
 	}
 
 	if ffErr := r.client.FastForwardOnly(ctx, r.source, r.target); ffErr != nil {
-		fmt.Fprintf(r.client.IO().Err,
-			"Commit created on %q but local %s could not fast-forward to it: %v\n"+
-				"Bring %s level with %s, then run `git merge --ff-only %s` on %s to land it.\n",
-			r.source, r.target, ffErr,
-			r.target, plan.remoteBase, r.source, r.target)
+		made, _ := r.client.ResolveRef("refs/heads/" + r.source)
 
-		return errFastForwardDeferred
+		return fmt.Errorf("local %s could not fast-forward to the commit made on %q (%.7s), "+
+			"nothing was merged: %w", r.target, r.source, made, ffErr)
 	}
 
 	return nil

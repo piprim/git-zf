@@ -179,7 +179,7 @@ func TestRun_Squash(t *testing.T) {
 		}
 	})
 	t.Run("strategy recorded, not aborted", func(t *testing.T) {
-		if res.Aborted || res.FastForwardDeferred || res.Strategy != commit.MergeStrategySquash {
+		if res.Aborted || res.Strategy != commit.MergeStrategySquash {
 			t.Fatalf("unexpected result: %+v", res)
 		}
 	})
@@ -226,17 +226,12 @@ func TestRun_Rebase(t *testing.T) {
 		Message:  []byte("chore: rebase feature into master\n"),
 	}
 
-	res, err := Run(t.Context(), rig.client,
+	_, err := Run(t.Context(), rig.client,
 		Params{Source: "feature", Target: "master"}, prompter, plainPrefill)
 
 	t.Run("no error", func(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run: %v", err)
-		}
-	})
-	t.Run("not fast-forward-deferred (target had not diverged)", func(t *testing.T) {
-		if res.FastForwardDeferred {
-			t.Fatal("unexpected FastForwardDeferred")
 		}
 	})
 	t.Run("master fast-forwarded to the rebased commit", func(t *testing.T) {
@@ -270,17 +265,12 @@ func TestRun_Rebase_LocalTargetAheadOfRemoteRefuses(t *testing.T) {
 		Message:  []byte("chore: rebase feature into master\n"),
 	}
 
-	res, err := Run(t.Context(), rig.client,
+	_, err := Run(t.Context(), rig.client,
 		Params{Source: "feature", Target: "master"}, prompter, plainPrefill)
 
 	t.Run("the run fails naming the unpushed commits", func(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "origin/master") || !strings.Contains(err.Error(), "git push") {
 			t.Fatalf("err = %v", err)
-		}
-	})
-	t.Run("nothing is deferred", func(t *testing.T) {
-		if res.FastForwardDeferred {
-			t.Fatal("unexpected FastForwardDeferred")
 		}
 	})
 	t.Run("no commit is created on the feature branch", func(t *testing.T) {

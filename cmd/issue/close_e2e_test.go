@@ -2548,6 +2548,64 @@ func TestClose_Worktree_SignedGateRefusesUnsignedApproval(t *testing.T) {
 	})
 }
 
+// A rebase whose commit cannot land on the target (an untracked file of the
+// main tree is in the way of the fast-forward) merged nothing: the close
+// fails, records nothing, and the approved review stays open on a branch put
+// back at the approved commit, so the close can be run again.
+func TestClose_Worktree_RebaseFailedFastForwardKeepsReview(t *testing.T) {
+	rig, wtDir := newWorktreeCloseRig(t)
+	slug, feature := rig.pickedBranchRow().IssueSlug, rig.pickedBranchRow().BranchName
+	approved := revParseInDir(t, rig.dir, "refs/heads/"+feature)
+	seedApproval(t, rig, slug, approved, false)
+	mainBefore := revParseInDir(t, rig.dir, "refs/heads/main")
+	writeFileAt(t, rig.dir, "feature.txt", "untracked in the main tree\n")
+
+	err := runClose(t.Context(), rig.deps(), worktreePrompter(rig, commitpkg.MergeStrategyRebase, true))
+
+	t.Run("runClose fails saying nothing was merged", func(t *testing.T) {
+		if err == nil || !strings.Contains(err.Error(), "nothing was merged") {
+			t.Fatalf("runClose = %v", err)
+		}
+	})
+	t.Run("main did not move", func(t *testing.T) {
+		if got := revParseInDir(t, rig.dir, "refs/heads/main"); got != mainBefore {
+			t.Errorf("main moved from %s to %s", mainBefore, got)
+		}
+	})
+	t.Run("the feature branch is back at the approved commit", func(t *testing.T) {
+		if got := revParseInDir(t, rig.dir, "refs/heads/"+feature); got != approved {
+			t.Errorf("feature tip = %s, want %s", got, approved)
+		}
+	})
+	t.Run("the review is still open and approved", func(t *testing.T) {
+		st, lErr := reviewpkg.Load(t.Context(), rig.client, slug)
+		if lErr != nil || st == nil || st.Closed || st.Status != reviewpkg.StatusApproved {
+			t.Errorf("Load = %+v, %v", st, lErr)
+		}
+	})
+	t.Run("the branch is still in progress", func(t *testing.T) {
+		rows, lErr := branch.ListRows(t.Context(), rig.client, branch.StatusMerged)
+		if lErr != nil || len(rows) != 0 {
+			t.Errorf("merged rows = %d, %v", len(rows), lErr)
+		}
+	})
+	t.Run("the worktree is kept", func(t *testing.T) {
+		assertDirPresent(t, wtDir)
+	})
+	t.Run("the close runs once the file is gone", func(t *testing.T) {
+		if rErr := os.Remove(filepath.Join(rig.dir, "feature.txt")); rErr != nil {
+			t.Fatalf("remove: %v", rErr)
+		}
+		if cErr := runClose(t.Context(), rig.deps(), worktreePrompter(rig, commitpkg.MergeStrategyRebase, true)); cErr != nil {
+			t.Fatalf("second runClose: %v", cErr)
+		}
+		st, lErr := reviewpkg.Load(t.Context(), rig.client, slug)
+		if lErr != nil || st == nil || !st.Closed {
+			t.Errorf("Load = %+v, %v", st, lErr)
+		}
+	})
+}
+
 func TestClose_ApprovedClosePushesCloseOp(t *testing.T) {
 	rig := newCloseRig(t)
 	originDir := rig.addOrigin(t)

@@ -2,6 +2,7 @@ package mergeflow
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -151,17 +152,12 @@ func TestRun_Worktree_Rebase(t *testing.T) {
 		Message: []byte("chore: rebase feature into master\n"),
 	}
 
-	res, err := Run(t.Context(), rig.client,
+	_, err := Run(t.Context(), rig.client,
 		Params{Source: "feature", Target: "master", SourceClient: rig.src}, prompter, plainPrefill)
 
 	t.Run("no error", func(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run: %v", err)
-		}
-	})
-	t.Run("not fast-forward-deferred", func(t *testing.T) {
-		if res.FastForwardDeferred {
-			t.Fatal("unexpected FastForwardDeferred")
 		}
 	})
 	t.Run("master fast-forwarded to the commit made in the worktree", func(t *testing.T) {
@@ -279,17 +275,12 @@ func TestRun_Worktree_Rebase_WithPinnedRemote(t *testing.T) {
 		Message: []byte("chore: rebase feature into master\n"),
 	}
 
-	res, err := Run(t.Context(), client,
+	_, err = Run(t.Context(), client,
 		Params{Source: "feature", Target: "master", SourceClient: src}, prompter, plainPrefill)
 
 	t.Run("no error", func(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run: %v", err)
-		}
-	})
-	t.Run("not fast-forward-deferred", func(t *testing.T) {
-		if res.FastForwardDeferred {
-			t.Fatal("unexpected FastForwardDeferred")
 		}
 	})
 	t.Run("source client adopted the pinned remote", func(t *testing.T) {
@@ -379,17 +370,12 @@ func TestRun_Worktree_Rebase_LocalTargetAheadOfRemoteRefuses(t *testing.T) {
 		Message: []byte("chore: rebase feature into master\n"),
 	}
 
-	res, err := Run(t.Context(), client,
+	_, err = Run(t.Context(), client,
 		Params{Source: "feature", Target: "master", SourceClient: src}, prompter, plainPrefill)
 
 	t.Run("the run fails naming the push to make", func(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "git push origin master") {
 			t.Fatalf("err = %v", err)
-		}
-	})
-	t.Run("nothing is deferred", func(t *testing.T) {
-		if res.FastForwardDeferred {
-			t.Fatal("FastForwardDeferred = true, want false")
 		}
 	})
 	t.Run("no commit landed on feature in the worktree", func(t *testing.T) {
@@ -437,18 +423,13 @@ func TestRun_TargetHeldByAnotherWorktreeRefuses(t *testing.T) {
 				Strategy: strategy, Confirm: true, Message: []byte("chore: feature into master\n"),
 			}
 
-			res, err := Run(t.Context(), rig.client,
+			_, err := Run(t.Context(), rig.client,
 				Params{Source: "feature", Target: "master"}, prompter, plainPrefill)
 
 			t.Run("error names the worktree and what to do in it", func(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), wtDir) ||
 					!strings.Contains(err.Error(), "check out another branch there") {
 					t.Fatalf("err = %v, want one naming %s", err, wtDir)
-				}
-			})
-			t.Run("no deferred fast-forward", func(t *testing.T) {
-				if res.FastForwardDeferred {
-					t.Fatal("FastForwardDeferred = true, want false")
 				}
 			})
 			t.Run("no strategy was asked", func(t *testing.T) {
@@ -525,6 +506,133 @@ func TestRun_Worktree_Rebase_TargetHeldByAnotherWorktreeRefuses(t *testing.T) {
 	t.Run("source worktree clean", func(t *testing.T) {
 		if got := gitOut(t, rig.wtDir, "status", "--porcelain"); got != "" {
 			t.Fatalf("status = %q", got)
+		}
+	})
+}
+
+// The target cannot be fast-forwarded once the commit is made (an untracked
+// file of the main tree is in the way): nothing was merged, so the source goes
+// back to its tip and the run fails.
+func TestRun_Worktree_Rebase_FailedFastForwardRollsBack(t *testing.T) {
+	rig := newWorktreeRig(t)
+	writeFile(t, rig.wtDir, "new.txt", "from the feature\n")
+	gitRun(t, rig.wtDir, "add", "new.txt")
+	gitRun(t, rig.wtDir, "commit", "-m", "feat: a new file")
+	writeFile(t, rig.dir, "new.txt", "untracked in the main tree\n")
+	featureTip := gitOut(t, rig.dir, "rev-parse", "feature")
+	masterTip := gitOut(t, rig.dir, "rev-parse", "master")
+	prompter := &scriptedMergePrompter{
+		Strategy: commit.MergeStrategyRebase, Confirm: true,
+		Message: []byte("chore: rebase feature into master\n"),
+	}
+
+	_, err := Run(t.Context(), rig.client,
+		Params{Source: "feature", Target: "master", SourceClient: rig.src}, prompter, plainPrefill)
+
+	t.Run("the run fails saying nothing was merged", func(t *testing.T) {
+		if err == nil || !strings.Contains(err.Error(), "nothing was merged") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("feature restored to its original tip", func(t *testing.T) {
+		if got := gitOut(t, rig.dir, "rev-parse", "feature"); got != featureTip {
+			t.Fatalf("feature = %s, want %s", got, featureTip)
+		}
+	})
+	t.Run("master untouched", func(t *testing.T) {
+		if got := gitOut(t, rig.dir, "rev-parse", "master"); got != masterTip {
+			t.Fatalf("master = %s, want %s", got, masterTip)
+		}
+	})
+	t.Run("the untracked file is kept", func(t *testing.T) {
+		if got, _ := os.ReadFile(filepath.Join(rig.dir, "new.txt")); string(got) != "untracked in the main tree\n" {
+			t.Fatalf("new.txt = %q", got)
+		}
+	})
+	rig.assertWorktreeIntact(t)
+}
+
+// A post-checkout hook that fails on the target leaves the one tree on the
+// target with the checkout reported as failed: the rollback must reset the
+// source, never the branch it finds checked out.
+func TestRun_Rebase_FailedFastForwardNeverResetsTheTarget(t *testing.T) {
+	rig := newEngineRig(t)
+	postCheckoutHook(t, rig.dir, "[ \"$(git symbolic-ref --short HEAD)\" != master ]")
+	featureTip := gitOut(t, rig.dir, "rev-parse", "feature")
+	masterTip := gitOut(t, rig.dir, "rev-parse", "master")
+	prompter := &scriptedMergePrompter{
+		Strategy: commit.MergeStrategyRebase, Confirm: true,
+		Message: []byte("chore: rebase feature into master\n"),
+	}
+
+	_, err := Run(t.Context(), rig.client, Params{Source: "feature", Target: "master"}, prompter, plainPrefill)
+
+	t.Run("the run fails saying nothing was merged", func(t *testing.T) {
+		if err == nil || !strings.Contains(err.Error(), "nothing was merged") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("master untouched", func(t *testing.T) {
+		if got := gitOut(t, rig.dir, "rev-parse", "master"); got != masterTip {
+			t.Fatalf("master = %s, want %s", got, masterTip)
+		}
+	})
+	t.Run("feature restored to its original tip, and checked out", func(t *testing.T) {
+		if got := gitOut(t, rig.dir, "rev-parse", "feature"); got != featureTip {
+			t.Fatalf("feature = %s, want %s", got, featureTip)
+		}
+		if got := gitOut(t, rig.dir, "rev-parse", "--abbrev-ref", "HEAD"); got != "feature" {
+			t.Fatalf("HEAD = %q", got)
+		}
+	})
+}
+
+// postCheckoutHook installs body as the post-checkout hook of dir, whatever the
+// host's git config says about hooks.
+func postCheckoutHook(t *testing.T, dir, body string) {
+	t.Helper()
+
+	hooks := filepath.Join(dir, ".git", "hooks")
+	if err := os.MkdirAll(hooks, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	//nolint:gosec // a hook must be executable
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, dir, "config", "--local", "core.hooksPath", ".git/hooks")
+}
+
+// Every checkout is reported as failed: the rollback cannot tell the source is
+// checked out again and does not reset. The error must say the source was not
+// restored, and the target must not have moved.
+func TestRun_Rebase_FailedFastForwardAndFailedRollback(t *testing.T) {
+	rig := newEngineRig(t)
+	gitRun(t, rig.dir, "checkout", "-q", "feature")
+	postCheckoutHook(t, rig.dir, "exit 1")
+	featureTip := gitOut(t, rig.dir, "rev-parse", "feature")
+	masterTip := gitOut(t, rig.dir, "rev-parse", "master")
+	prompter := &scriptedMergePrompter{
+		Strategy: commit.MergeStrategyRebase, Confirm: true,
+		Message: []byte("chore: rebase feature into master\n"),
+	}
+
+	_, err := Run(t.Context(), rig.client, Params{Source: "feature", Target: "master"}, prompter, plainPrefill)
+
+	t.Run("the error says the source was not restored", func(t *testing.T) {
+		want := `"feature" was not restored to ` + featureTip[:7]
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "nothing was merged") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("no rollback is announced", func(t *testing.T) {
+		if stderr := fmt.Sprint(rig.client.IO().Err); strings.Contains(stderr, "Rolled back") {
+			t.Fatalf("stderr = %q", stderr)
+		}
+	})
+	t.Run("master untouched", func(t *testing.T) {
+		if got := gitOut(t, rig.dir, "rev-parse", "master"); got != masterTip {
+			t.Fatalf("master = %s, want %s", got, masterTip)
 		}
 	})
 }

@@ -83,13 +83,14 @@ Submodules work because the gitlink quirk only affects `merge --squash`. Plain
 ### Rollback semantics
 
 The orchestrator captures the feature ref's SHA *before* mutating anything.
-From that point until the final commit lands, any failure — TUI abort,
-pre-commit hook rejection, commit-msg hook rejection, signing failure — runs
+From that point until the base holds the final commit, any failure — TUI abort,
+pre-commit hook rejection, commit-msg hook rejection, signing failure, a
+fast-forward of the base that fails — runs
 `git reset --hard <featureOrigSHA>` on the feature branch. The feature is
 restored atomically and `Rolled back: feature branch "<name>" restored to
 <sha>` is printed on stderr. If the rollback itself fails, both the original
-error and the rollback error are surfaced so the operator knows the repo is in
-a half-state and why.
+error and the rollback error are surfaced, with `"<name>" was not restored to
+<sha>`, so the operator knows the repo is in a half-state and why.
 
 The rebased commit sits on `<remote>/<base>`, so a local `<base>` holding
 commits the remote lacks (unpushed work) could never fast-forward to it. That
@@ -100,18 +101,19 @@ local <base> has commits that <remote>/<base> lacks: `git push <remote> <base>` 
 or the rebased commit cannot land on <base>
 ```
 
-The *post-commit* failure mode is rarer: the remote moved between the fetch
-and the fast-forward. The commit is **not** rolled back — it already exists as
-a clean, valid commit on the feature branch. Instead:
+The *post-commit* failure mode is rarer: the commit is made on the feature
+branch and the local base still cannot fast-forward to it (an untracked file
+of the main checkout in the way of a file the feature adds, a failing
+`post-checkout` hook). Nothing was merged, so the feature branch is reset to
+the tip it had, as for any other failure, and the command fails:
 
 ```
-Commit created on "<feature>" but local <base> could not fast-forward to it: <git error>
-Bring <base> level with <remote>/<base>, then run `git merge --ff-only <feature>` on <base> to land it.
+Rolled back: feature branch "<feature>" restored to <orig-hash>
+local <base> could not fast-forward to the commit made on "<feature>" (<new-hash>), nothing was merged: <git error>
 ```
 
-The branch record and the tracker are not updated, the delete-branch prompt is skipped,
-and the close exits cleanly. The operator reconciles local base by hand and
-fast-forwards the feature commit.
+Nothing is recorded and an approved review stays open: the branch is back at
+the approved commit, so the same command runs again once the cause is gone.
 
 ## Squash
 

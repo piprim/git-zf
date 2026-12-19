@@ -227,8 +227,7 @@ func mergeFetched(ctx context.Context, d mergeDeps, prompter MergePrompter, targ
 	}
 
 	// Roll back a just-materialized source when the merge does not commit, so an
-	// aborted/failed merge leaves no orphaned local branch. FastForwardDeferred
-	// and success both set mergeCommitted, so the branch (with its work) survives.
+	// aborted/failed merge leaves no orphaned local branch.
 	defer func() {
 		if !created || mergeCommitted {
 			return
@@ -277,13 +276,6 @@ func mergeFetched(ctx context.Context, d mergeDeps, prompter MergePrompter, targ
 		return err
 	}
 
-	if res.FastForwardDeferred {
-		mergeCommitted = true // keep the materialized branch: the rebased commits live only on it
-		fmt.Fprintf(d.client.IO().Out,
-			"Commit landed on %q; fast-forward %q into it manually.\n", source.Name, target)
-
-		return nil
-	}
 	if res.Aborted {
 		fmt.Fprintln(d.client.IO().Out, "Aborted.")
 

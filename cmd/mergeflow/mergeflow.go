@@ -8,7 +8,6 @@ package mergeflow
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/piprim/git-zf/commit"
@@ -59,14 +58,10 @@ type PrefillFunc func(s commit.MergeStrategy, sourceTip, targetTip git.Hash) map
 
 // Result reports what happened so callers run their own post-steps.
 type Result struct {
-	Strategy            commit.MergeStrategy
-	Aborted             bool // user declined at ConfirmMerge
-	FastForwardDeferred bool // rebase committed on Source but post-FF of Target failed
-	ViaForge            bool // the forge merged the pull request; Target was fast-forwarded
+	Strategy commit.MergeStrategy
+	Aborted  bool // user declined at ConfirmMerge
+	ViaForge bool // the forge merged the pull request; Target was fast-forwarded
 }
-
-// errFastForwardDeferred is internal; Run surfaces it as Result.FastForwardDeferred.
-var errFastForwardDeferred = errors.New("commit created, fast-forward deferred")
 
 type run struct {
 	client       *git.Client // main tree: every target-side operation
@@ -167,12 +162,6 @@ func Run(ctx context.Context, client *git.Client, p Params, prompter Prompter, p
 		return Result{Strategy: strategy}, fmt.Errorf("unknown strategy %q", strategy)
 	}
 
-	if errors.Is(err, errFastForwardDeferred) {
-		// The target did not move, the source's tree did.
-		updateSubmodules()
-
-		return Result{Strategy: strategy, FastForwardDeferred: true}, nil
-	}
 	if err != nil {
 		return Result{Strategy: strategy}, err
 	}

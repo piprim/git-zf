@@ -202,10 +202,6 @@ func (i Issue) closeRunE(cmd *cobra.Command, args []string, base string, pf cmdu
 // resolved by prompter. Used by both closeRunE (production) and the E2E
 // tests (with a scripted prompter).
 //
-// Returns nil on the errFastForwardDeferred path — the commit landed and
-// the operator just needs to fast-forward the local base manually; runClose
-// has already printed the recovery instructions.
-//
 // Unexported because closeDeps is unexported (no cross-package caller).
 func runClose(ctx context.Context, deps closeDeps, prompter ClosePrompter) error {
 	// The remote is fetched before anything is asked, compared or created.
@@ -360,14 +356,6 @@ func runClose(ctx context.Context, deps closeDeps, prompter ClosePrompter) error
 	}, prompter, prefill)
 	if err != nil {
 		return err
-	}
-
-	if res.FastForwardDeferred {
-		// The commit landed on the feature branch: keep it, awaiting its
-		// manual fast-forward.
-		mergeCommitted = true
-
-		return nil
 	}
 
 	if res.Aborted {
