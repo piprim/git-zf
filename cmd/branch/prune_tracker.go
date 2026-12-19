@@ -21,7 +21,7 @@ import (
 type trackerCandidate struct {
 	BranchName string
 	IssueID    string
-	Tracked    *branch.Row // nil → branch unknown to git-zf; no status recorded after delete.
+	Tracked    *branch.Row // nil → no record in progress (untracked, merged or closed); no status recorded after delete.
 }
 
 // trackerPruner is the git surface area prune-tracker depends on. It keeps
@@ -50,7 +50,7 @@ type trackerPruneResult struct {
 // (tracker errors) are accumulated, not fatal.
 //
 // trackedByName may be nil; entries are looked up by branch name and copied into
-// the candidate's StoreRow field (nil → branch unknown to git-zf).
+// the candidate's Tracked field (nil → the caller gave no record for it).
 //
 // w is the user-facing writer for inline warnings (matches the rest of cmd/branch).
 func runDiscoverTracker(
@@ -281,14 +281,17 @@ func runPruneTracker(
 		fmt.Fprintf(client.IO().Err, "warning: fetch branch refs: %v\n", err)
 	}
 
-	allRows, err := branch.ListRows(ctx, client, branch.StatusAll)
+	// Only a record in progress is closed: a merged one stays merged, a
+	// closed one gets no second op. Their leftover branch is deleted as an
+	// untracked one is.
+	rows, err := branch.ListRows(ctx, client, branch.StatusInProgress)
 	if err != nil {
 		return fmt.Errorf("list branches: %w", err)
 	}
 
-	trackedByName := make(map[string]*branch.Row, len(allRows))
-	for i := range allRows {
-		trackedByName[allRows[i].BranchName] = &allRows[i]
+	trackedByName := make(map[string]*branch.Row, len(rows))
+	for i := range rows {
+		trackedByName[rows[i].BranchName] = &rows[i]
 	}
 
 	result, err := runDiscoverTracker(ctx, w, pr, tr, trackedByName, base)

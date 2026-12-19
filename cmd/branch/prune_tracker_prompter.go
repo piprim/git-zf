@@ -62,7 +62,7 @@ func (p *huhTrackerPrunePrompter) DecideReap(ctx context.Context, candidates []t
 				Options(
 					huh.NewOption("safe-delete (git branch -d)", "safe"),
 					huh.NewOption("force-delete (git branch -D)", "force"),
-					huh.NewOption("skip ref delete; only mark closed", "skip"),
+					huh.NewOption(skipLabel(c), "skip"),
 				).
 				Value(v),
 		)
@@ -78,6 +78,16 @@ func (p *huhTrackerPrunePrompter) DecideReap(ctx context.Context, candidates []t
 	}
 
 	return out, nil
+}
+
+// skipLabel words the skip option: only a record in progress is marked
+// closed, any other candidate is left as it is.
+func skipLabel(c trackerCandidate) string {
+	if c.Tracked == nil {
+		return "skip (leave the branch as is)"
+	}
+
+	return "skip ref delete; only mark closed"
 }
 
 var _ TrackerPrunePrompter = (*huhTrackerPrunePrompter)(nil)

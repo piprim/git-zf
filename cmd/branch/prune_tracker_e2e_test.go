@@ -212,6 +212,50 @@ func Test_PruneTracker_E2E(t *testing.T) {
 		})
 	})
 
+	for _, status := range []string{branch.StatusMerged, branch.StatusClosed} {
+		t.Run("leftover branch of a "+status+" record: ref gone, record untouched", func(t *testing.T) {
+			const chainRef = "refs/zf/branches/ABC-42"
+
+			rig := newPruneTrackerRig(t)
+			rig.seedMergedBranch(t, "ABC-42", "ABC-42@feat@x")
+			if err := branch.SetStatus(t.Context(), rig.client, "ABC-42", "ABC-42@feat@x", status); err != nil {
+				t.Fatalf("SetStatus: %v", err)
+			}
+			rig.fake.Closed["ABC-42"] = true
+
+			before, err := rig.client.ResolveRef(chainRef)
+			if err != nil {
+				t.Fatalf("ResolveRef: %v", err)
+			}
+
+			if err := runRun(t, rig, newFixedActionPrompter("safe"), pruneTrackerFlags{safeDelete: true}); err != nil {
+				t.Fatalf("err: %v", err)
+			}
+
+			t.Run("local ref is gone", func(t *testing.T) {
+				if rig.hasLocalRef(t, "ABC-42@feat@x") {
+					t.Fatal("local ref should be gone")
+				}
+			})
+
+			t.Run("store status is unchanged", func(t *testing.T) {
+				if got := rig.statusOf(t, "ABC-42@feat@x"); got != status {
+					t.Fatalf("store status = %q, want %q", got, status)
+				}
+			})
+
+			t.Run("the chain got no op", func(t *testing.T) {
+				after, err := rig.client.ResolveRef(chainRef)
+				if err != nil {
+					t.Fatalf("ResolveRef: %v", err)
+				}
+				if after != before {
+					t.Fatalf("chain tip moved: %s -> %s", before, after)
+				}
+			})
+		})
+	}
+
 	t.Run("--safe-delete with unmerged branch: kept + warned + store NOT flipped", func(t *testing.T) {
 		rig := newPruneTrackerRig(t)
 		rig.seedDivergentBranch(t, "ABC-42", "ABC-42@feat@x")

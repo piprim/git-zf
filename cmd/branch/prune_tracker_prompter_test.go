@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"testing"
+
+	"github.com/piprim/git-zf/branch"
 )
 
 // scriptedTrackerPrunePrompter returns a fixed map of decisions for tests.
@@ -73,6 +75,22 @@ func TestScriptedPrompter_PropagatesError(t *testing.T) {
 		p := &scriptedTrackerPrunePrompter{err: wantErr}
 		if _, err := p.DecideReap(context.Background(), nil); err != wantErr {
 			t.Fatalf("got %v, want %v", err, wantErr)
+		}
+	})
+}
+
+func TestSkipLabel(t *testing.T) {
+	t.Run("a record in progress is marked closed", func(t *testing.T) {
+		got := skipLabel(trackerCandidate{Tracked: &branch.Row{}})
+		if got != "skip ref delete; only mark closed" {
+			t.Fatalf("label = %q", got)
+		}
+	})
+
+	t.Run("no record in progress: nothing is marked", func(t *testing.T) {
+		got := skipLabel(trackerCandidate{})
+		if got != "skip (leave the branch as is)" {
+			t.Fatalf("label = %q", got)
 		}
 	})
 }
