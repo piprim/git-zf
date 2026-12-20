@@ -58,3 +58,9 @@
 
 - No CI job runs a make task, and the `pages` workflow builds the site without `make docs`, so without `docs-gen`. Is publishing the command pages as committed the intent, with `docs-check` (run by no job) as the guard that they are current?
 - `scripts/split-check.sh`, `script/test/manual-test-parallel-review.sh` and the two scripts of `script/demo/` are run by no task. Should any of them be a task?
+
+## bootstrap
+
+- `CLAUDE.md` says Go is managed by mise and that Go commands are run as `mise exec -- go …`, but the repository has no mise file (`mise.toml`, `.mise.toml`, `.tool-versions`) and no task calls mise. Is mise a prerequisite, and should its configuration be committed?
+- No file of the repository pins or installs `golangci-lint`; `.golangci.yml` only says it is in the version 2 format. Which version is expected?
+- `.golangci.yml` sets `run.go: "1.24"` while `go.mod` asks for Go `1.25.0`. Is the lint meant to target 1.24?
