@@ -19,3 +19,8 @@ Code as of commit 39946fc.
 - `branch new` never uses the tracker, yet it builds it through `BuildStartDeps` and stops with `build start deps: init tracker "<type>": <error>` when the tracker cannot be built (an empty token, a missing URL) — cmd/branch/branch.go:249-253, cmd/issueflow/start.go:60-64
 - `git zf config show` masks the token but prints `issue-tracker.url` as it is, so the HTTP Basic gate credentials of a Forgejo URL (`https://user:pass@host`) are shown in clear — cmd/config/show.go:43-47, tracker/forgejo/forgejo.go:118-119
 - `branch prune-tracker` does not test for an empty `issue-tracker.type` (its entry in the branch table does): without a tracker it fails with `build tracker: unknown tracker type "": adapter not registered` instead of saying that no tracker is configured — cmd/branch/prune_tracker.go:240-243, cmd/branch/actions.go:57-58
+
+## configuration
+
+- `config.Load` logs `no config file` (info) and `loaded config` (debug), but it runs in `GetRootCmd` under the default logger at level `warn`, before `--debug` is parsed: these messages are never shown, even with `--debug` — config/config.go:230, config/config.go:241, cmd/root.go:52-58, cmd/root.go:102-106
+- `git zf config show` says in its help that it prints "the path of the configuration files in use", but it prints only `ConfigFile`, the last file read: with a home file and a repository file, the home file is not named — cmd/config/show.go:15-16, cmd/config/show.go:22-27, config/config.go:242

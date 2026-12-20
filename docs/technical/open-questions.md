@@ -33,3 +33,11 @@
 - A file that writes its own `[[log.cmds]]` without a command named `graph` and leaves out `default-cmd` fails to load, because `default-cmd = "graph"` of the built-in file is kept (`config/log.go:87-92`, `config/log_test.go:206-215`), and the error stops every git-zf command. Should `default-cmd` fall back to the first command of a user list instead?
 - A `[[log.cmds]]` array replaces the six built-in commands wholesale: is a way to add one command to them wanted?
 - Nothing checks at load that a `cmd` starts each commit line with its hash (`tui/log.go:28-38`); such a command loads, and the view cannot open its commits. Should the loader or the view warn about it?
+
+## configuration
+
+- Nothing checks `commit-types` at load: an empty name, a name used twice or one holding `@` (the separator of `<id>@<type>@<slug>`) loads. Should the loader refuse them, as it checks `log.cmds` and `issue-tracker.projects`?
+- The page deduces that `commit-types = []` in a file fails the load (`config/config.go:177-179`), so the `feat` fallbacks of the forms are never reached from a file. Is an empty list meant to be allowed?
+- `issue close` checks signed approvals with its own clone's `review.require-signed` only, not the one the round carries (`cmd/issue/close.go:591`). Is a close on a clone without the setting meant to pass a round that asked for signatures?
+- `config.Load`'s log messages are never shown, since the configuration is loaded before `--debug` is parsed (`cmd/root.go:52-58`). Should the files read be visible in debug mode?
+- `git zf config show` names only the last file read. Should it list every file that was read?
