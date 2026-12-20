@@ -20,3 +20,10 @@
 - A relative `branch.worktree-dir` is taken from the root of the working tree the start command runs in, so a start typed inside a linked worktree creates the new worktree inside that one (`cmd/issueflow/start.go:423-430`, `git/git.go:62-68`). Should it be the main working tree's root, as `issue close` uses for its merges?
 - Once a file sets `branch.use-worktree`, no later file can bring back the question (the key is a `*bool`, `config/config.go:90`). Is a way to reset it to "ask" wanted?
 - `L` in `git zf log` and `D` on a local row of the branch table use git's upstream of the branch and not `branch.remote` (`git/linearize.go:63-76`, `cmd/branch/table.go:521-530`). Is that difference intended?
+
+## configuration-issue-tracker
+
+- The token can only be written in plain text in a configuration file; no environment variable or credential helper is read. Is another source wanted?
+- `issue-tracker.type` is matched exactly (`GitHub` is unknown) and an unknown type or an `owner/repo` without a `/` loads without error, failing only when a command builds the tracker. Should the loader check them, as it checks `mirror` and the project names?
+- The page deduces that changing `type` (`forgejo` to `gitea`) or a project's `name` with the mirror on makes the existing links foreign and imports the tracker's issues again under new IDs (`issue/mirror.go:66-69`, `issue/mirror.go:236-246`). Is that the intended way to rename, or should a migration exist?
+- `issue start <id>` and `branch new` stop when the tracker cannot be built, while `issue list`, `issue close` and `branch merge` warn and go on. Is that difference intended?
