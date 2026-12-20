@@ -47,3 +47,9 @@
 - `uninstall`, `clean`, `test`, `lint`, `docs-check`, `docs` and `docs-serve` have no caller in the repository: no other task, git hook or CI job runs them. What is each meant for, and should CI run `test`, `lint` or `docs-check`?
 - `docs-check` runs `go test ./internal/docgen/...`, a package `test` already covers. Why a task of its own?
 - The page deduces that `docs-serve` needs `website/node_modules` installed by an earlier `docs` or `npm ci`, since it runs no `npm ci` itself. Is that intended?
+
+## tasks-npm
+
+- `docusaurus`, `swizzle`, `deploy`, `clear`, `serve`, `write-translations`, `write-heading-ids` and `typecheck` have no caller in the repository: no make task, git hook or CI job runs them. What is each meant for, and should CI run `typecheck`?
+- `website/docusaurus.config.ts` sets no `organizationName`, `projectName` or `deploymentBranch`, and the site is published by the `pages` workflow. Is `deploy` meant to be used, or is it left over from the Docusaurus template?
+- The page deduces what each Docusaurus command does, reads and writes from the Docusaurus command line, whose code (`@docusaurus/core`) is not in the repository.
