@@ -53,3 +53,8 @@
 - `docusaurus`, `swizzle`, `deploy`, `clear`, `serve`, `write-translations`, `write-heading-ids` and `typecheck` have no caller in the repository: no make task, git hook or CI job runs them. What is each meant for, and should CI run `typecheck`?
 - `website/docusaurus.config.ts` sets no `organizationName`, `projectName` or `deploymentBranch`, and the site is published by the `pages` workflow. Is `deploy` meant to be used, or is it left over from the Docusaurus template?
 - The page deduces what each Docusaurus command does, reads and writes from the Docusaurus command line, whose code (`@docusaurus/core`) is not in the repository.
+
+## tasks
+
+- No CI job runs a make task, and the `pages` workflow builds the site without `make docs`, so without `docs-gen`. Is publishing the command pages as committed the intent, with `docs-check` (run by no job) as the guard that they are current?
+- `scripts/split-check.sh`, `script/test/manual-test-parallel-review.sh` and the two scripts of `script/demo/` are run by no task. Should any of them be a task?
