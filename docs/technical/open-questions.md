@@ -27,3 +27,9 @@
 - `issue-tracker.type` is matched exactly (`GitHub` is unknown) and an unknown type or an `owner/repo` without a `/` loads without error, failing only when a command builds the tracker. Should the loader check them, as it checks `mirror` and the project names?
 - The page deduces that changing `type` (`forgejo` to `gitea`) or a project's `name` with the mirror on makes the existing links foreign and imports the tracker's issues again under new IDs (`issue/mirror.go:66-69`, `issue/mirror.go:236-246`). Is that the intended way to rename, or should a migration exist?
 - `issue start <id>` and `branch new` stop when the tracker cannot be built, while `issue list`, `issue close` and `branch merge` warn and go on. Is that difference intended?
+
+## configuration-log
+
+- A file that writes its own `[[log.cmds]]` without a command named `graph` and leaves out `default-cmd` fails to load, because `default-cmd = "graph"` of the built-in file is kept (`config/log.go:87-92`, `config/log_test.go:206-215`), and the error stops every git-zf command. Should `default-cmd` fall back to the first command of a user list instead?
+- A `[[log.cmds]]` array replaces the six built-in commands wholesale: is a way to add one command to them wanted?
+- Nothing checks at load that a `cmd` starts each commit line with its hash (`tui/log.go:28-38`); such a command loads, and the view cannot open its commits. Should the loader or the view warn about it?
