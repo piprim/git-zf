@@ -41,3 +41,9 @@
 - `issue close` checks signed approvals with its own clone's `review.require-signed` only, not the one the round carries (`cmd/issue/close.go:591`). Is a close on a clone without the setting meant to pass a round that asked for signatures?
 - `config.Load`'s log messages are never shown, since the configuration is loaded before `--debug` is parsed (`cmd/root.go:52-58`). Should the files read be visible in debug mode?
 - `git zf config show` names only the last file read. Should it list every file that was read?
+
+## tasks-make
+
+- `uninstall`, `clean`, `test`, `lint`, `docs-check`, `docs` and `docs-serve` have no caller in the repository: no other task, git hook or CI job runs them. What is each meant for, and should CI run `test`, `lint` or `docs-check`?
+- `docs-check` runs `go test ./internal/docgen/...`, a package `test` already covers. Why a task of its own?
+- The page deduces that `docs-serve` needs `website/node_modules` installed by an earlier `docs` or `npm ci`, since it runs no `npm ci` itself. Is that intended?
