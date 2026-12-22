@@ -53,10 +53,11 @@ func (r pushRig) pushed(t *testing.T) bool {
 }
 
 // The push flags of request, approve and reject reach the push proposal that
-// ends each of them, each as itself: both together are refused, --no-push
-// leaves the origin behind, --push pushes without a question. The proposal is
-// on ([push] propose), so a flag that did not arrive would not be skipped. Not
-// parallel: the commands open the repository of the working directory.
+// ends each of them, each as itself: both together are refused before anything
+// is recorded, --no-push leaves the origin behind, --push pushes without a
+// question. The proposal is on ([push] propose), so a flag that did not arrive
+// would not be skipped. Not parallel: the commands open the repository of the
+// working directory.
 func TestReviewCmd_PushFlags(t *testing.T) {
 	proposing := func(cfg *config.AppConfig) *config.AppConfig {
 		on := *cfg
@@ -93,11 +94,15 @@ func TestReviewCmd_PushFlags(t *testing.T) {
 		{"approve", reviewer, []string{"approve"}},
 		{"reject", reviewer, []string{"reject", "-m", "not yet"}},
 	} {
-		t.Run(tc.name+" --push --no-push is refused at the push proposal", func(t *testing.T) {
+		t.Run(tc.name+" --push --no-push is refused before the review moves", func(t *testing.T) {
 			r := tc.rig(t)
+			refs := gitIn(t, r.dir, "for-each-ref")
 			err := runReviewCmd(t, r.dir, r.cfg, append(tc.args, "--push", "--no-push")...)
-			if err == nil || !strings.Contains(err.Error(), "--push and --no-push are mutually exclusive") || r.pushed(t) {
-				t.Errorf("err = %v, pushed = %v", err, r.pushed(t))
+			if err == nil || !strings.Contains(err.Error(), "[push no-push] are set none of the others can be") {
+				t.Errorf("err = %v, want the refusal of both flags", err)
+			}
+			if got := gitIn(t, r.dir, "for-each-ref"); got != refs {
+				t.Errorf("refs moved:\n%s\nwant\n%s", got, refs)
 			}
 		})
 		t.Run(tc.name+" --no-push leaves the origin behind", func(t *testing.T) {

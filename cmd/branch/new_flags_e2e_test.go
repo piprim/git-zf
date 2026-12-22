@@ -76,19 +76,19 @@ func TestNewCmd_VariantFlag(t *testing.T) {
 }
 
 // The push flags are bound to `branch merge` and reach the push proposal
-// that ends the merge, each as itself: both together are refused, --no-push
-// leaves the origin behind, --push pushes the target without a question. The
-// proposal is on ([push] propose), so a flag that did not arrive would not be
-// skipped. Not parallel: the command opens the repository of the working
-// directory.
+// that ends the merge, each as itself: both together are refused before
+// anything is merged, --no-push leaves the origin behind, --push pushes the
+// target without a question. The proposal is on ([push] propose), so a flag
+// that did not arrive would not be skipped. Not parallel: the command opens
+// the repository of the working directory.
 func TestMergeCmd_PushFlags(t *testing.T) {
 	for name, tc := range map[string]struct {
 		flags      []string
 		wantErr    string
 		wantPushed bool
 	}{
-		"--push with --no-push is refused at the push proposal": {
-			flags: []string{"--push", "--no-push"}, wantErr: "--push and --no-push are mutually exclusive",
+		"--push with --no-push is refused before the merge": {
+			flags: []string{"--push", "--no-push"}, wantErr: "[push no-push] are set none of the others can be",
 		},
 		"--no-push leaves the origin behind":          {flags: []string{"--no-push"}},
 		"--push pushes the target without a question": {flags: []string{"--push"}, wantPushed: true},
@@ -114,12 +114,20 @@ func TestMergeCmd_PushFlags(t *testing.T) {
 			root.SetErr(io.Discard)
 			root.SetArgs(append([]string{"merge"}, tc.flags...))
 
+			refs := gitIn(t, r.dir, "for-each-ref")
 			err := root.ExecuteContext(t.Context())
-			switch {
-			case tc.wantErr == "" && err != nil:
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("err = %v, want %q", err, tc.wantErr)
+				}
+				if got := gitIn(t, r.dir, "for-each-ref"); got != refs {
+					t.Errorf("refs moved:\n%s\nwant\n%s", got, refs)
+				}
+
+				return
+			}
+			if err != nil {
 				t.Errorf("err = %v, want none", err)
-			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
-				t.Errorf("err = %v, want %q", err, tc.wantErr)
 			}
 			if got := r.headSubject(t, "master"); got != "chore: merge feature" {
 				t.Errorf("master HEAD = %q: the merge comes before the push proposal", got)

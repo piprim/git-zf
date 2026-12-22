@@ -76,18 +76,19 @@ func TestStartCmd_VariantAndParentFlags(t *testing.T) {
 }
 
 // The push flags are bound to `issue close` and reach the push proposal that
-// ends the close, each as itself: both together are refused, --no-push leaves
-// the origin behind, --push pushes the base without a question. The proposal
-// is on ([push] propose), so a flag that did not arrive would not be skipped.
-// Not parallel: the command opens the repository of the working directory.
+// ends the close, each as itself: both together are refused before anything is
+// merged, --no-push leaves the origin behind, --push pushes the base without a
+// question. The proposal is on ([push] propose), so a flag that did not arrive
+// would not be skipped. Not parallel: the command opens the repository of the
+// working directory.
 func TestCloseCmd_PushFlags(t *testing.T) {
 	for name, tc := range map[string]struct {
 		flags      []string
 		wantErr    string
 		wantPushed bool
 	}{
-		"--push with --no-push is refused at the push proposal": {
-			flags: []string{"--push", "--no-push"}, wantErr: "--push and --no-push are mutually exclusive",
+		"--push with --no-push is refused before the merge": {
+			flags: []string{"--push", "--no-push"}, wantErr: "[push no-push] are set none of the others can be",
 		},
 		"--no-push leaves the origin behind":        {flags: []string{"--no-push"}},
 		"--push pushes the base without a question": {flags: []string{"--push"}, wantPushed: true},
@@ -113,12 +114,20 @@ func TestCloseCmd_PushFlags(t *testing.T) {
 			root.SetErr(io.Discard)
 			root.SetArgs(append([]string{"close", "ABC-1"}, tc.flags...))
 
+			refs := gitOutput(t, rig.dir, "for-each-ref")
 			err := root.ExecuteContext(t.Context())
-			switch {
-			case tc.wantErr == "" && err != nil:
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("err = %v, want %q", err, tc.wantErr)
+				}
+				if got := gitOutput(t, rig.dir, "for-each-ref"); got != refs {
+					t.Errorf("refs moved:\n%s\nwant\n%s", got, refs)
+				}
+
+				return
+			}
+			if err != nil {
 				t.Errorf("err = %v, want none", err)
-			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
-				t.Errorf("err = %v, want %q", err, tc.wantErr)
 			}
 			assertHeadSubject(t, rig.dir, "main", "feat(thing): close ABC-1")
 			if pushed := revParseInDir(t, origin, "main") == revParseInDir(t, rig.dir, "main"); pushed != tc.wantPushed {

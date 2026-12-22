@@ -4,8 +4,6 @@
 
 ## Bug
 
-- `--push` and `--no-push` validated late instead of at flag-group validation (`cmd/cmdutil/pushflags.go:5-14`): all 7 commands wired through `cmdutil.AddPushFlags` (`issue close`, `branch merge`, `commit`, `review request`, `review approve`, `review reject`, `branch pr`) defer conflict checks to `pushflow.ResolveFlags`, failing only after the merge, commit, or review op has landed (or silently accepting both when `approve`/`reject` has no reviewer commits or `branch pr` has nothing to push). Enforce `cmd.MarkFlagsMutuallyExclusive("push", "no-push")` in `AddPushFlags` and update `cmd/cmdutil/pushflags_test.go:32-34` (which pins `"both are kept for ResolveFlags to refuse"` via `cmd.ParseFlags`, whereas Cobra validates flag groups in `Execute()` / `ValidateFlagGroups()`).
-
 ## Enhancement
 
 ## New Feature

@@ -298,7 +298,7 @@ func TestPrCmd_PushFlags(t *testing.T) {
 		flags []string
 		want  string
 	}{
-		"--push with --no-push is refused":                {[]string{"--push", "--no-push"}, "--push and --no-push are mutually exclusive"},
+		"--push with --no-push is refused":                {[]string{"--push", "--no-push"}, "[push no-push] are set none of the others can be"},
 		"--no-push alone refuses a branch not pushed yet": {[]string{"--no-push"}, `branch "feat-local" is not on origin yet: push it first`},
 	} {
 		t.Run(name, func(t *testing.T) {

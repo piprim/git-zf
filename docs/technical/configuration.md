@@ -76,11 +76,11 @@ The names are listed in the file's order. Nothing checks the list at load: an em
 
 #### The push proposal
 
-`commit`, `issue close`, `branch merge`, `review request`, `review approve` and `review reject` end by offering to push a branch: the current branch after a commit, the merge target after a close or a merge, the feature branch after a review step. Each has the flags `--push` and `--no-push` (`cmdutil.AddPushFlags`, `cmd/cmdutil/pushflags.go:10-14`). `pushflow.ResolveFlags` combines them with `push.propose` (`cmd/pushflow/pushflow.go:142-155`):
+`commit`, `issue close`, `branch merge`, `review request`, `review approve` and `review reject` end by offering to push a branch: the current branch after a commit, the merge target after a close or a merge, the feature branch after a review step. Each has the flags `--push` and `--no-push` (`cmdutil.AddPushFlags`, `cmd/cmdutil/pushflags.go:12-17`), which cobra refuses together before the command runs. `pushflow.ResolveFlags` combines them with `push.propose` (`cmd/pushflow/pushflow.go:142-155`):
 
 | `--push` | `--no-push` | `push.propose` | Result |
 |---|---|---|---|
-| given | given | any | error `--push and --no-push are mutually exclusive` |
+| given | given | any | error `if any flags in the group [push no-push] are set none of the others can be`, nothing done |
 | no | given | any | no proposal |
 | no | no | `false` | no proposal |
 | no | no | `true` | the proposal: a summary of what the push would send, then a yes/no question |

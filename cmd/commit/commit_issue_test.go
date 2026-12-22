@@ -1007,18 +1007,19 @@ func mustOut(t *testing.T, dir string, args ...string) string {
 }
 
 // The push flags are bound to the commit command and reach the push proposal
-// that follows the commit, each as itself: both together are refused,
-// --no-push leaves the origin behind, --push pushes without a question. The
-// proposal is on ([push] propose), so a flag that did not arrive would not be
-// skipped. Not parallel: runE opens the repository of the working directory.
+// that follows the commit, each as itself: both together are refused before
+// anything is committed, --no-push leaves the origin behind, --push pushes
+// without a question. The proposal is on ([push] propose), so a flag that did
+// not arrive would not be skipped. Not parallel: runE opens the repository of
+// the working directory.
 func TestCommitCmd_PushFlags(t *testing.T) {
 	for name, tc := range map[string]struct {
 		flags      []string
 		wantErr    string
 		wantPushed bool
 	}{
-		"--push with --no-push is refused at the push proposal": {
-			flags: []string{"--push", "--no-push"}, wantErr: "--push and --no-push are mutually exclusive",
+		"--push with --no-push is refused before the commit": {
+			flags: []string{"--push", "--no-push"}, wantErr: "[push no-push] are set none of the others can be",
 		},
 		"--no-push leaves the origin behind":          {flags: []string{"--no-push"}},
 		"--push pushes the commit without a question": {flags: []string{"--push"}, wantPushed: true},
@@ -1051,12 +1052,20 @@ func TestCommitCmd_PushFlags(t *testing.T) {
 			cmd.SetErr(io.Discard)
 			cmd.SetArgs(tc.flags)
 
+			refs := mustOut(t, dir, "for-each-ref")
 			err := cmd.ExecuteContext(t.Context())
-			switch {
-			case tc.wantErr == "" && err != nil:
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("err = %v, want %q", err, tc.wantErr)
+				}
+				if got := mustOut(t, dir, "for-each-ref"); got != refs {
+					t.Errorf("refs moved:\n%s\nwant\n%s", got, refs)
+				}
+
+				return
+			}
+			if err != nil {
 				t.Errorf("err = %v, want none", err)
-			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
-				t.Errorf("err = %v, want %q", err, tc.wantErr)
 			}
 			if got := mustOut(t, dir, "log", "-1", "--format=%s"); got != "test: x" {
 				t.Errorf("HEAD = %q: the commit comes before the push proposal", got)
