@@ -16,7 +16,6 @@
 
 ## configuration-branch
 
-- `branch prune`, `branch prune-tracker`, `D` on a remote-only row of the branch table and the hint of `issue close` detect the base with `DefaultBaseBranch` and ignore `branch.base` (`cmd/branch/branch.go:344-351`, `cmd/branch/prune_tracker.go:270-277`, `cmd/branch/table.go:428-431`, `cmd/issue/close.go:684-692`). With `branch.base = "develop"`, `branch prune` compares against `main`. Is that intended?
 - A relative `branch.worktree-dir` is taken from the root of the working tree the start command runs in, so a start typed inside a linked worktree creates the new worktree inside that one (`cmd/issueflow/start.go:423-430`, `git/git.go:62-68`). Should it be the main working tree's root, as `issue close` uses for its merges?
 - Once a file sets `branch.use-worktree`, no later file can bring back the question (the key is a `*bool`, `config/config.go:90`). Is a way to reset it to "ask" wanted?
 - `L` in `git zf log` and `D` on a local row of the branch table use git's upstream of the branch and not `branch.remote` (`git/linearize.go:63-76`, `cmd/branch/table.go:521-530`). Is that difference intended?

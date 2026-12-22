@@ -207,7 +207,8 @@ closed. A review still open on a branch recorded as closed is closed with it.`,
 
 	f := cmd.Flags()
 	f.BoolVar(&flags.dryRun, "dry-run", false, "show what would be done without prompting or mutating")
-	f.StringVar(&flags.base, "base", "", "base branch name to exclude from candidate discovery (default: auto-detect)")
+	f.StringVar(&flags.base, "base", "",
+		"base branch name to exclude from candidate discovery (default: branch.base, else auto-detected)")
 	f.BoolVar(&flags.safeDelete, "safe-delete", false, "non-interactive: apply `git branch -d` to every match")
 	f.BoolVar(&flags.forceDelete, "force-delete", false, "non-interactive: apply `git branch -D` to every match")
 	f.BoolVar(&flags.skipDelete, "skip-delete", false, "non-interactive: never touch refs; only record the status")

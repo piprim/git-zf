@@ -39,7 +39,7 @@ git zf branch prune [flags]
 ### Options
 
 ```
-      --base string   base branch for merge detection (default: auto-detected)
+      --base string   base branch for merge detection (default: branch.base, else auto-detected)
       --dry-run       show what would be pruned without executing
   -h, --help          help for prune
       --others        also close branches gone everywhere that someone else started

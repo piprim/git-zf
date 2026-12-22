@@ -15,8 +15,8 @@ func IOForCmd(cmd *cobra.Command) *pkg.IO {
 	return &pkg.IO{In: cmd.InOrStdin(), Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr()}
 }
 
-// NewClient builds a git.Client on ioStreams and pins the remote from cfg
-// when configured.
+// NewClient builds a git.Client on ioStreams and pins the remote and the
+// base branch from cfg when configured.
 func NewClient(ioStreams *pkg.IO, cfg *config.AppConfig) (*git.Client, error) {
 	c, err := git.NewClient(ioStreams)
 	if err != nil {
@@ -25,6 +25,7 @@ func NewClient(ioStreams *pkg.IO, cfg *config.AppConfig) (*git.Client, error) {
 	if cfg.Branch.Remote != "" {
 		c.SetRemote(cfg.Branch.Remote)
 	}
+	c.SetBaseBranch(cfg.Branch.Base)
 
 	return c, nil
 }

@@ -13,8 +13,8 @@ The four keys of `[branch]` have one form each: a TOML key in a configuration fi
 
 | Key | Type | Default | Read at | What it changes |
 |---|---|---|---|---|
-| `branch.remote` | string, a git remote name | empty: detected (`config/default.toml:74`) | `cmd/cmdutil/git.go:25-27` | The remote git-zf fetches from and pushes to (the branches, the `refs/zf/*` chains, the pull requests, `git ls-remote`), with the exceptions listed below: `cmdutil.NewClient` pins it on the `git.Client` with `SetRemote` (`git/git.go:104-113`), and `Client.Remote` returns it without asking git (`git/git.go:123-126`). See below for the detection when it is empty |
-| `branch.base` | string, a branch name | empty: detected (`config/default.toml:73`) | see "Where `branch.base` is read" | The branch new branches are cut from and the usual merge target. Empty: `Client.DefaultBaseBranch` (`git/git.go:478-507`) |
+| `branch.remote` | string, a git remote name | empty: detected (`config/default.toml:74`) | `cmd/cmdutil/git.go:25-27` | The remote git-zf fetches from and pushes to (the branches, the `refs/zf/*` chains, the pull requests, `git ls-remote`), with the exceptions listed below: `cmdutil.NewClient` pins it on the `git.Client` with `SetRemote` (`git/git.go:105-114`), and `Client.Remote` returns it without asking git (`git/git.go:130-133`). See below for the detection when it is empty |
+| `branch.base` | string, a branch name | empty: detected (`config/default.toml:73`) | see "Where `branch.base` is read" | The branch new branches are cut from and the usual merge target. Empty: `Client.DefaultBaseBranch` (`git/git.go:485-519`) |
 | `branch.use-worktree` | boolean, or unset | unset: ask (not in `config/default.toml`) | `cmd/issueflow/start.go:311-322` | Whether starting an issue creates a linked worktree (`true`) or a plain branch checked out in place (`false`). Unset: the form asks "Create a git worktree instead of a plain branch?", preset to no (`tui/issue.go:73-81`, `cmd/issueflow/start_prompter.go:134-141`) |
 | `branch.worktree-dir` | string, a directory | empty: `.worktrees` (not in `config/default.toml`; `cmd/issueflow/start.go:572`) | `cmd/issueflow/start.go:430`, `worktreePath` (`cmd/issueflow/start.go:578-599`) | Where a worktree is created when `use-worktree` (or the answer to the form) is yes. See "Where a worktree goes" |
 
@@ -22,14 +22,14 @@ The four keys of `[branch]` have one form each: a TOML key in a configuration fi
 
 ### The remote, when `branch.remote` is empty
 
-`Client.Remote` lists the remotes once and keeps the answer (`git/git.go:115-156`):
+`Client.Remote` lists the remotes once and keeps the answer (`git/git.go:122-163`):
 
 - one remote: that one;
 - none: no remote, and the callers work locally;
 - several, one named `origin`: `origin`;
 - several, none named `origin`: the error `multiple remotes found (<names>); set branch.remote in .git-zf.toml`.
 
-A value in `branch.remote` skips this, and is not checked against `git remote`. The client opened on the main working tree (`Client.MainTree`, `git/worktree.go:283-287`) and the client of a source held by a linked worktree in the merge engine (`cmd/mergeflow/mergeflow.go:82-87`) get the same remote. The remote also feeds the detection of the base (below) and the name of the repository used in a worktree's path (`Client.RepoName`, `git/git.go:543-563`: the last segment of the remote's URL, else the name of the working tree's directory). `git zf init` does not read it: it adds its fetch refspecs to every remote (`cmd/init/init.go:133-139`).
+A value in `branch.remote` skips this, and is not checked against `git remote`. The client opened on the main working tree (`Client.MainTree`, `git/worktree.go:283-288`) and the client of a source held by a linked worktree in the merge engine (`cmd/mergeflow/mergeflow.go:82-87`) get the same remote. The remote also feeds the detection of the base (below) and the name of the repository used in a worktree's path (`Client.RepoName`, `git/git.go:555-575`: the last segment of the remote's URL, else the name of the working tree's directory). `git zf init` does not read it: it adds its fetch refspecs to every remote (`cmd/init/init.go:133-139`).
 
 Where git's own upstream of a branch (`branch.<name>.remote` and `.merge` in git's configuration) is used instead, `branch.remote` is not read:
 
@@ -40,28 +40,25 @@ After a forge merge from a fork, the base is fetched from the URL of the tracker
 
 ### The base, when `branch.base` is empty
 
-`Client.DefaultBaseBranch` (`git/git.go:478-507`) takes, in order: the branch `refs/remotes/<remote>/HEAD` points to, when there is a remote; else a local `main`; else a local `master`; else the error `could not detect default base branch`.
+`Client.DefaultBaseBranch` (`git/git.go:485-519`) takes, in order: the branch `refs/remotes/<remote>/HEAD` points to, when there is a remote; else a local `main`; else a local `master`; else the error `could not detect default base branch`.
 
 ### Where `branch.base` is read
 
-Each reader below takes `branch.base` when it is set and `DefaultBaseBranch` otherwise:
+`cmdutil.NewClient` pins `branch.base` on the `git.Client` with `SetBaseBranch` (`cmd/cmdutil/git.go:28`, `git/git.go:116-120`), and `Client.DefaultBaseBranch` returns it before it detects anything; the client `Client.MainTree` opens gets it too. Each reader below therefore takes `branch.base` when it is set and the detected base otherwise:
 
 | Command | What the base is used for | Where |
 |---|---|---|
 | `branch new`, `issue start <id>`, `s` and `n` in `issue list`, `issue new` with a start | The branch the new branch or worktree is cut from. With more than one branch in the clone (local and remote-tracking), it is the preselected entry of a picker, and the branch picked wins; with one, it is used as it is. With `--parent`, the parent issue's branch in progress is the base and `branch.base` is not read | `cmd/issueflow/start.go:134-147`, `cmd/issueflow/start.go:508-516`, `cmd/issueflow/start.go:535-565` |
 | `issue close` | The preselected merge target, replaced by the parent issue's branch when the issue has a parent (`issueflow.ResolveParentBranch`). `--base` wins over both. A branch with an open pull request is merged against the pull request's base, with no picker, and a `--base` that differs from it is refused (`pull request #<n> targets "<base>", not "<branch>"`) | `cmd/issue/close.go:294-326`, `cmd/issueflow/parent.go:23-58`, `cmd/issue/close.go:423-444` |
-| `issue close`, `branch merge` | The branch checked out before a just-created local copy of the source is deleted, when the merge does not commit and that copy is the current branch | `cmd/issue/close.go:252`, `cmd/branch/merge.go:236`, `git/git.go:700-716` |
+| `issue close`, `branch merge` | The branch checked out before a just-created local copy of the source is deleted, when the merge does not commit and that copy is the current branch | `cmd/issue/close.go:252`, `cmd/branch/merge.go:236`, `git/git.go:712-728` |
 | `commit` | On a git-zf issue branch, the branch the push proposal previews a merge into (redirected to the parent's branch as for `issue close`); and no pull request is offered after a push of the base itself | `cmd/commit/commit.go:267`, `cmd/commit/commit.go:286-303`, `cmd/commit/pullrequest.go:43-49` |
 | `branch pr`, the pull request offered by `commit` | The base of the pull request draft, replaced by the parent's branch when the branch's record has one. `branch pr` refuses to open one for the draft's base itself | `cmd/issueflow/pullrequest.go:76-100`, `cmd/branch/pr.go:109-112` |
 | `t` in the branch table, `review track` (also under `issue` and `branch`) | A free-named branch that is the base is refused: `branch "<name>" is the base branch: it is not tracked` | `cmd/issueflow/track.go:209-215` |
 | `m` on the current row of the branch table | The base is listed first among the targets to merge into | `cmd/branch/table.go:326-342` |
-
-These read `DefaultBaseBranch` alone and ignore `branch.base`:
-
-- `branch prune`, the base its merge detection compares against when `--base` is not given (`cmd/branch/branch.go:344-351`);
-- `branch prune-tracker`, the branch it leaves out of its candidates when `--base` is not given (`cmd/branch/prune_tracker.go:71-74`, `cmd/branch/prune_tracker.go:270-277`);
-- `D` on a remote-only row of the branch table, to tell whether the remote branch was merged (`cmd/branch/table.go:428-431`);
-- the hint of `issue close` when there is nothing to close and the current branch is not an issue branch (`cmd/issue/close.go:684-692`).
+| `branch prune` | The base its merge detection compares against. `--base` wins | `cmd/branch/branch.go:345-352` |
+| `branch prune-tracker` | The branch it leaves out of its candidates. `--base` wins | `cmd/branch/prune_tracker.go:71-74`, `cmd/branch/prune_tracker.go:271-278` |
+| `D` on a remote-only row of the branch table | Tells whether the remote branch was merged | `cmd/branch/table.go:428-431` |
+| `issue close` with nothing to close, on a branch that is not an issue branch | The hint to `branch merge` is printed when the base does not hold the branch | `cmd/issue/close.go:684-692` |
 
 ### Where a worktree goes
 
@@ -69,7 +66,7 @@ These read `DefaultBaseBranch` alone and ignore `branch.base`:
 
 - empty: `.worktrees`;
 - a leading `~` alone or `~/` is replaced by the home directory (`~user` is not expanded);
-- a relative directory is taken from the root of the working tree the command runs in: `git rev-parse --show-toplevel` of the current directory (`git/git.go:62-68`), the start commands opening their client with `cmdutil.NewClientForCmd` (`cmd/branch/branch.go:245`, `cmd/issue/start.go:49`, `cmd/issue/list.go:108`, `cmd/issue/new.go:52`). Typed inside a linked worktree, that is the linked worktree's root;
+- a relative directory is taken from the root of the working tree the command runs in: `git rev-parse --show-toplevel` of the current directory (`git/git.go:63-69`), the start commands opening their client with `cmdutil.NewClientForCmd` (`cmd/branch/branch.go:245`, `cmd/issue/start.go:49`, `cmd/issue/list.go:108`, `cmd/issue/new.go:52`). Typed inside a linked worktree, that is the linked worktree's root;
 - inside that root, the worktree is `<dir>/<branch>`; outside it, `<dir>/<repo>--<branch>`, `<repo>` being `Client.RepoName`, so that the worktrees of several repositories can share one directory.
 
 `Client.CreateWorktree` then runs `git worktree add -b <branch> <path> <base>`, and, for a path inside the working tree, adds the first directory of the path as `/<dir>/` to `info/exclude` of the common git directory, once (`git/worktree.go:20-31`, `git/worktree.go:87-100`).

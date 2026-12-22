@@ -581,6 +581,47 @@ func TestClose_EmptyState_RedirectsToBranchMerge(t *testing.T) {
 	})
 }
 
+// The hint compares with the configured base: a branch develop holds and main
+// does not has nothing to merge. Typed in a linked worktree, the command works
+// on the main tree's client, which must know the configured base too. Not
+// parallel: the command opens the repository of the working directory.
+func TestCloseCmd_EmptyState_ConfiguredBase(t *testing.T) {
+	dir, wtDir := t.TempDir(), filepath.Join(t.TempDir(), "wt")
+	runGitIn(t, dir, "init", "-q", "-b", "main")
+	runGitIn(t, dir, "config", "user.name", "Test User")
+	runGitIn(t, dir, "config", "user.email", "test@test.com")
+	runGitIn(t, dir, "config", "commit.gpgsign", "false")
+	runGitIn(t, dir, "commit", "-q", "--allow-empty", "-m", "chore: init")
+	runGitIn(t, dir, "checkout", "-q", "-b", "develop")
+	runGitIn(t, dir, "commit", "-q", "--allow-empty", "-m", "feat: on develop")
+	runGitIn(t, dir, "branch", "hotfix")
+	runGitIn(t, dir, "worktree", "add", "-q", wtDir, "hotfix")
+	runGitIn(t, dir, "checkout", "-q", "-b", "spike")
+
+	for name, from := range map[string]string{
+		"typed in the main tree":     dir,
+		"typed in a linked worktree": wtDir,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(from)
+			cfg := &config.AppConfig{}
+			cfg.Branch.Base = "develop"
+			var out bytes.Buffer
+			root := New(cfg).GetRootCmd()
+			root.SilenceUsage, root.SilenceErrors = true, true
+			root.SetOut(&out)
+			root.SetErr(&out)
+			root.SetArgs([]string{"close"})
+			if err := root.ExecuteContext(t.Context()); err != nil {
+				t.Fatalf("close: %v", err)
+			}
+			if got := out.String(); !strings.Contains(got, "No branches available to close") {
+				t.Errorf("output = %q, want the plain empty-list message", got)
+			}
+		})
+	}
+}
+
 // TestClose_EmptyState_OnUntrackedIssueBranch_DoesNotRedirect guards the
 // misfire fixed in getPickedBranch: an issue-shaped branch with unmerged
 // commits but no store row and no refs/zf/branches ref (a fresh local issue

@@ -10,6 +10,8 @@ import (
 
 	"github.com/piprim/git-zf/branch"
 	"github.com/piprim/git-zf/branch/branchtest"
+	"github.com/piprim/git-zf/cmd/cmdutil"
+	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/git"
 	"github.com/piprim/git-zf/internal/pkg"
 )
@@ -569,4 +571,53 @@ func TestRunPrune_ClosesNothingWhenTheRemoteIsUnreachable(t *testing.T) {
 			t.Errorf("confirm(%d, %d), want (0, 1)", prompter.LastToClose, prompter.LastToMerge)
 		}
 	})
+}
+
+// useConfiguredBase makes base the configured branch.base and opens the
+// repository of the rig as the commands do. The caller cannot be parallel.
+func (r *pruneTestRig) useConfiguredBase(t *testing.T, base string) *config.AppConfig {
+	t.Helper()
+
+	cfg := &config.AppConfig{}
+	cfg.Branch.Base = base
+	t.Chdir(r.dir)
+	client, err := cmdutil.NewClient(&pkg.IO{In: bytes.NewReader(nil), Out: r.stdout, Err: r.stderr}, cfg)
+	if err != nil {
+		t.Fatalf("cmdutil.NewClient: %v", err)
+	}
+	r.client = client
+
+	return cfg
+}
+
+// A branch merged into the configured base alone: the detected one (master)
+// does not hold it. Not parallel: the command opens the repository of the
+// working directory.
+func TestPruneCmd_ConfiguredBase(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"merges are looked for in branch.base": {nil, branch.StatusMerged},
+		"--base wins over branch.base":         {[]string{"--base", "master"}, branch.StatusInProgress},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rig := newPruneRig(t)
+			rig.seedIssueAndBranch(t, "42", "42@feat@assign", "feat")
+			rig.createGitBranch(t, "42@feat@assign")
+			rig.runPruneGit(t, "branch", "develop", "42@feat@assign")
+			cfg := rig.useConfiguredBase(t, "develop")
+
+			root := New(cfg, Actions{}).GetRootCmd()
+			root.SilenceUsage, root.SilenceErrors = true, true
+			root.SetArgs(append([]string{"prune", "--yes"}, tc.args...))
+			if err := root.ExecuteContext(t.Context()); err != nil {
+				t.Fatalf("prune: %v", err)
+			}
+
+			if got := rig.statusOf(t, "42@feat@assign"); got != tc.want {
+				t.Errorf("status = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

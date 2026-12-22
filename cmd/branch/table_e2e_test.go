@@ -262,6 +262,16 @@ func TestRunBranchAction(t *testing.T) {
 			t.Fatalf("err = %v, merged = %v, base = %q", err, p.RemoteMerged, p.RemoteBase)
 		}
 	})
+	t.Run("delete of a remote-only branch asks about the configured base", func(t *testing.T) {
+		rig := newTableRig(t)
+		gitIn(t, rig.dir, "branch", "develop", "origin/remote-thing") // master does not hold it
+		rig.useConfiguredBase(t, "develop")
+		row := branch.Row{BranchName: "remote-thing", Plain: true, RemoteOnly: true}
+		p := &scriptedBranchMenuPrompter{}
+		if _, err := runBranchAction(t.Context(), rig.deps(), p, actionDelete, &row); err != nil || !p.RemoteMerged || p.RemoteBase != "develop" {
+			t.Fatalf("err = %v, merged = %v, base = %q", err, p.RemoteMerged, p.RemoteBase)
+		}
+	})
 	t.Run("delete of a remote-only branch on a dead remote does not say the branch moved", func(t *testing.T) {
 		rig := newTableRig(t)
 		row := rig.remoteOnlyInProgress(t)

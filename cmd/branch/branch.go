@@ -308,7 +308,8 @@ Use --dry-run to preview, --yes to skip the confirm prompt.`,
 	}
 
 	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "show what would be pruned without executing")
-	cmd.Flags().StringVar(&flags.base, "base", "", "base branch for merge detection (default: auto-detected)")
+	cmd.Flags().StringVar(&flags.base, "base", "",
+		"base branch for merge detection (default: branch.base, else auto-detected)")
 	cmd.Flags().BoolVarP(&flags.yes, "yes", "y", false, "skip the confirmation prompt (CI-friendly)")
 	cmd.Flags().BoolVar(&flags.others, "others", false,
 		"also close branches gone everywhere that someone else started")

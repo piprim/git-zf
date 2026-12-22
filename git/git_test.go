@@ -331,6 +331,23 @@ func TestDefaultBaseBranch(t *testing.T) {
 		}
 	})
 
+	t.Run("a pinned base wins over the remote HEAD", func(t *testing.T) {
+		t.Parallel()
+
+		client, dir := newTestClient(t)
+		runGitInDir(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+		client.SetRemote("origin")
+		client.SetBaseBranch("develop")
+
+		base, err := client.DefaultBaseBranch()
+		if err != nil {
+			t.Fatalf("DefaultBaseBranch: %v", err)
+		}
+		if base != "develop" {
+			t.Errorf("DefaultBaseBranch = %q, want %q", base, "develop")
+		}
+	})
+
 	t.Run("errors when neither main nor master exists", func(t *testing.T) {
 		t.Parallel()
 

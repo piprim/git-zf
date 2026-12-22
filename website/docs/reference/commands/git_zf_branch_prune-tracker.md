@@ -21,7 +21,7 @@ git zf branch prune-tracker [flags]
 ### Options
 
 ```
-      --base string                  base branch name to exclude from candidate discovery (default: auto-detect)
+      --base string                  base branch name to exclude from candidate discovery (default: branch.base, else auto-detected)
       --dry-run                      show what would be done without prompting or mutating
       --force-delete git branch -D   non-interactive: apply git branch -D to every match
   -h, --help                         help for prune-tracker

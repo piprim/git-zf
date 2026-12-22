@@ -285,6 +285,7 @@ func (c *Client) MainTree() (*Client, error) {
 			return nil, err
 		}
 		m.remote, m.remoteResolved = c.remote, c.remoteResolved
+		m.base = c.base
 
 		return m, nil
 	}

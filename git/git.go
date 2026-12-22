@@ -43,7 +43,8 @@ type Client struct {
 	io             *pkg.IO
 	remote         string
 	remoteResolved bool
-	remoteDown     error // the first fetch or push that died; see remoteCmd
+	remoteDown     error  // the first fetch or push that died; see remoteCmd
+	base           string // pinned by SetBaseBranch; empty = detected
 }
 
 // NewClient opens the git repository that contains the current directory.
@@ -110,6 +111,12 @@ func (c *Client) SetRemote(name string) {
 
 	c.remote = name
 	c.remoteResolved = true
+}
+
+// SetBaseBranch pins what DefaultBaseBranch returns; empty leaves it detected.
+// Call this when the user has configured branch.base explicitly.
+func (c *Client) SetBaseBranch(name string) {
+	c.base = name
 }
 
 // Remote returns the resolved remote name, auto-detecting on first call.
@@ -476,10 +483,15 @@ func (c *Client) Commit(ctx context.Context, msg []byte, opts CommitOptions) err
 }
 
 // DefaultBaseBranch resolves the default base branch in priority order:
-//  1. refs/remotes/<remote>/HEAD (skipped when no remote)
-//  2. "main" if the local ref exists
-//  3. "master" if the local ref exists
+//  1. the branch pinned via SetBaseBranch (branch.base)
+//  2. refs/remotes/<remote>/HEAD (skipped when no remote)
+//  3. "main" if the local ref exists
+//  4. "master" if the local ref exists
 func (c *Client) DefaultBaseBranch() (string, error) {
+	if c.base != "" {
+		return c.base, nil
+	}
+
 	remote, err := c.Remote()
 	if err != nil {
 		return "", fmt.Errorf("resolve remote: %w", err)

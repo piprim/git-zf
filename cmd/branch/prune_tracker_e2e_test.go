@@ -11,6 +11,8 @@ import (
 
 	"github.com/piprim/git-zf/branch"
 	"github.com/piprim/git-zf/branch/branchtest"
+	"github.com/piprim/git-zf/cmd/cmdutil"
+	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/git"
 	"github.com/piprim/git-zf/internal/pkg"
 	fakeTracker "github.com/piprim/git-zf/tracker/fake"
@@ -417,5 +419,41 @@ func Test_PruneTracker_E2E(t *testing.T) {
 				}
 			}
 		})
+	})
+}
+
+// The configured base is a branch named after a closed issue: it is not a
+// candidate. Not parallel: the client opens the working directory.
+func TestPruneTracker_ConfiguredBase(t *testing.T) {
+	const base = "ABC-1@feat@integration"
+
+	rig := newPruneTrackerRig(t)
+	rig.seedMergedBranch(t, "ABC-1", base)
+	rig.seedMergedBranch(t, "ABC-42", "ABC-42@feat@x")
+	rig.fake.Closed["ABC-1"], rig.fake.Closed["ABC-42"] = true, true
+
+	cfg := &config.AppConfig{}
+	cfg.Branch.Base = base
+	t.Chdir(rig.dir)
+	client, err := cmdutil.NewClient(&pkg.IO{In: bytes.NewReader(nil), Out: rig.stdout, Err: rig.stdout}, cfg)
+	if err != nil {
+		t.Fatalf("cmdutil.NewClient: %v", err)
+	}
+
+	err = runPruneTracker(t.Context(), rig.stdout, client, client, rig.fake,
+		newFixedActionPrompter("safe"), pruneTrackerFlags{safeDelete: true})
+	if err != nil {
+		t.Fatalf("runPruneTracker: %v", err)
+	}
+
+	t.Run("the configured base is kept", func(t *testing.T) {
+		if !rig.hasLocalRef(t, base) {
+			t.Error("the configured base was deleted")
+		}
+	})
+	t.Run("the other closed issue's branch is reaped", func(t *testing.T) {
+		if rig.hasLocalRef(t, "ABC-42@feat@x") {
+			t.Error("ABC-42@feat@x is still there")
+		}
 	})
 }

@@ -119,6 +119,13 @@ To exercise just the prune-flow tests:
 
     mise exec -- go test ./cmd/branch/... -run "^TestRunPrune_" -v
 
+`git.Client.DefaultBaseBranch` returns `branch.base` when it is configured:
+`cmdutil.NewClient` pins it with `SetBaseBranch`, as it pins the remote. A
+test that builds its client with `git.NewClientAt` gets the detected base.
+
+    mise exec -- go test ./git/... -run "TestDefaultBaseBranch" -v
+    mise exec -- go test ./cmd/... -run "ConfiguredBase|^TestRunBranchAction" -v
+
 For non-interactive use (CI, cron), pass `--yes` to skip the confirmation
 prompt:
 
