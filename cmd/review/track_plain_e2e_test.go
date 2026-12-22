@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/piprim/git-zf/branch"
+	"github.com/piprim/git-zf/branch/branchtest"
 	"github.com/piprim/git-zf/cmd/issueflow"
 	"github.com/piprim/git-zf/issue"
 	reviewpkg "github.com/piprim/git-zf/review"
@@ -137,6 +138,20 @@ func TestReviewCmd_Track(t *testing.T) {
 		}
 		if strings.Contains(stderr.String(), "init tracker") {
 			t.Errorf("stderr = %q", stderr.String())
+		}
+	})
+
+	t.Run("without a terminal a closed free-named branch is reopened", func(t *testing.T) {
+		rig := newReviewE2ERig(t)
+		gitIn(t, rig.dir, "checkout", "-q", "-b", "spike")
+		branchtest.SeedAs(t, rig.client, "L1", branch.Op{Branch: "spike", BranchType: "feat"}, branch.StatusClosed)
+
+		if err := runReviewCmd(t, rig.dir, rig.cfg, "track"); err != nil {
+			t.Fatalf("track: %v", err)
+		}
+		st, e, _ := branch.Find(t.Context(), rig.client, "spike")
+		if e == nil || st.Slug != "L1" || e.Status != branch.StatusInProgress {
+			t.Errorf("state = %+v, entry = %+v", st, e)
 		}
 	})
 

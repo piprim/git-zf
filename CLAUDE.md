@@ -540,8 +540,9 @@ space is refused before anything is written. A name already bound opens no
 form (in progress: nothing; closed: reopened). `issueflow.Track` is the one
 entry of `t` in the table and of `review track` (registered by the root under
 `issue` and `branch` too): a git-zf name is recorded for its issue, any other
-goes to `TrackPlain`, or is `ErrNotTrackable` without a prompter (`runTrack`
-with a nil prompter, no terminal on stdin, words it as the naming error). A detached HEAD (the branch name `HEAD`) is refused by
+goes to `TrackPlain`, which is `ErrNotTrackable` without a prompter for a name
+nothing binds (`runTrack` with a nil prompter, no terminal on stdin, words it
+as the naming error); a bound name needs none. A detached HEAD (the branch name `HEAD`) is refused by
 `runTrack` and by `TrackPlain` before anything is asked (`TestReviewTrack_DetachedHead`).
 
     mise exec -- go test ./branch/... -run "TestTableRows" -v

@@ -41,7 +41,7 @@ otherwise it is renamed <ID>@<type>@<slug>.
 			if err != nil {
 				return err //nolint:wrapcheck // cmdutil words it
 			}
-			// No terminal, no form: a free-named branch is refused.
+			// No terminal, no form: a free-named branch no record binds is refused.
 			var sp issueflow.StartPrompter
 			if term.IsTerminal(int(os.Stdin.Fd())) {
 				sp = issueflow.NewHuhStartPrompter()
@@ -53,7 +53,7 @@ otherwise it is renamed <ID>@<type>@<slug>.
 }
 
 // runTrack tracks the current branch. sp answers the form a free-named branch
-// needs; nil (no terminal) refuses such a branch.
+// that no record binds needs; nil (no terminal) refuses such a branch.
 func runTrack(ctx context.Context, c *git.Client, cfg *config.AppConfig, sp issueflow.StartPrompter) error {
 	currentBranch, err := c.CurrentBranch()
 	if err != nil {

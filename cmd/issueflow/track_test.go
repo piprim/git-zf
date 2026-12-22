@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/piprim/git-zf/branch"
+	"github.com/piprim/git-zf/branch/branchtest"
 	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/issue"
 )
@@ -65,6 +66,26 @@ func TestTrack(t *testing.T) {
 		c, _ := newChainRepo(t, "")
 		if err := Track(t.Context(), c, cfg, nil, "spike"); !errors.Is(err, ErrNotTrackable) {
 			t.Errorf("err = %v", err)
+		}
+	})
+
+	t.Run("a plain name a record binds needs no prompter", func(t *testing.T) {
+		t.Parallel()
+		for _, status := range []string{branch.StatusClosed, branch.StatusInProgress} {
+			t.Run(status, func(t *testing.T) {
+				t.Parallel()
+				c, run := newChainRepo(t, "")
+				run("branch", "spike")
+				branchtest.SeedAs(t, c, "77", branch.Op{Branch: "spike", BranchType: "feat"}, status)
+
+				if err := Track(t.Context(), c, cfg, nil, "spike"); err != nil {
+					t.Fatalf("Track: %v", err)
+				}
+				st, e, err := branch.Find(t.Context(), c, "spike")
+				if err != nil || e == nil || st.Slug != "77" || e.Status != branch.StatusInProgress {
+					t.Errorf("state = %+v, entry = %+v, err = %v", st, e, err)
+				}
+			})
 		}
 	})
 

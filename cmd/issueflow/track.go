@@ -47,19 +47,15 @@ func ValidID(id string) bool {
 	return !strings.ContainsAny(id, "/@") && !strings.ContainsFunc(id, unicode.IsSpace)
 }
 
-// ErrNotTrackable is Track's answer for a name that is not
-// <id>@<type>@<slug> when it has no prompter.
+// ErrNotTrackable is the answer for a name that is not <id>@<type>@<slug> and
+// that no record binds, when there is no prompter to ask its issue.
 var ErrNotTrackable = errors.New("branch name is not <id>@<type>@<slug>")
 
 // Track records name as a branch in progress. A git-zf name is recorded for
-// its issue (a closed record is reopened); any other name goes to TrackPlain
-// when sp is not nil, and is ErrNotTrackable otherwise.
+// its issue (a closed record is reopened); any other name goes to TrackPlain.
 func Track(ctx context.Context, c *git.Client, cfg *config.AppConfig, sp StartPrompter, name string) error {
 	if b, err := branch.Parse(name); err == nil {
 		return trackNamed(ctx, c, name, b)
-	}
-	if sp == nil {
-		return ErrNotTrackable
 	}
 
 	return TrackPlain(ctx, c, cfg, sp, name)
@@ -199,7 +195,8 @@ func onRemote(ctx context.Context, c *git.Client, name string) (bool, error) {
 //
 // A name a record already binds opens no form: in progress, nothing is done;
 // closed, the record is reopened. A name merged once is bound by nothing
-// (branch.Bound): it is tracked anew.
+// (branch.Bound): it is tracked anew. Only a name nothing binds needs sp: it is
+// ErrNotTrackable when sp is nil.
 func TrackPlain(ctx context.Context, c *git.Client, cfg *config.AppConfig, sp StartPrompter, name string) error {
 	// A detached HEAD reads as the branch "HEAD".
 	if name == "" || name == "HEAD" {
@@ -224,6 +221,9 @@ func TrackPlain(ctx context.Context, c *git.Client, cfg *config.AppConfig, sp St
 	}
 	if e != nil {
 		return trackBound(ctx, c, st, e)
+	}
+	if sp == nil {
+		return ErrNotTrackable
 	}
 
 	inPlace, err := onRemote(ctx, c, name)
