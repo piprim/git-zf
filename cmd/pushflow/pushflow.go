@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/piprim/git-zf/git"
@@ -31,10 +32,12 @@ type ConfirmFunc func(ctx context.Context, summary string) (bool, error)
 
 // Opts configures one Propose call.
 type Opts struct {
-	Branch         string // branch to push
-	Skip           bool   // --no-push, or config push.propose=false without --push
-	AutoConfirm    bool   // --push: push without prompting
-	NonInteractive bool   // -y / no TTY: skip unless AutoConfirm
+	// Branch is the branch to push, by its bare name: read the current one with
+	// HeadBranch, CurrentBranch says heads/<name> when a tag has that name.
+	Branch         string
+	Skip           bool // --no-push, or config push.propose=false without --push
+	AutoConfirm    bool // --push: push without prompting
+	NonInteractive bool // -y / no TTY: skip unless AutoConfirm
 
 	// Merge-vs-parent preview (commit). When IncludeMergePreview is true and
 	// Parent is a non-empty branch/ref distinct from Branch, Propose prints how
@@ -45,6 +48,10 @@ type Opts struct {
 
 	// PullRequest, when set, is offered after a successful push.
 	PullRequest *PullRequestOffer
+
+	// Tag, when set, is offered before the push of the base branch. nil opens
+	// no form.
+	Tag *TagOffer
 }
 
 // PullRequestOffer, set on Opts, offers a pull request once the branch is
@@ -70,11 +77,16 @@ func Propose(ctx context.Context, c Pusher, opts Opts, confirm ConfirmFunc) erro
 	}
 
 	stop := c.IO().Spin("Checking what a push of " + opts.Branch + " would send")
-	defer func() { stop() }() //nolint:gocritic // stop is replaced by the push's spinner
 	outcome, ok, err := c.PushDryRun(ctx, opts.Branch)
 	stop()
-	if err != nil || !ok {
-		// Unreachable remote or nothing to push → skip silently.
+	if err != nil {
+		return nil // unreachable remote → skip silently
+	}
+	if !ok {
+		if outcome.Kind == git.PushUpToDate {
+			return proposeTagAlone(ctx, c, &opts, remote)
+		}
+
 		return nil
 	}
 
@@ -101,19 +113,57 @@ func Propose(ctx context.Context, c Pusher, opts Opts, confirm ConfirmFunc) erro
 		return nil
 	}
 
-	stop = c.IO().Spin("Pushing " + opts.Branch + " to " + remote)
-	err = c.PushBranch(ctx, opts.Branch)
-	stop()
-	if err != nil {
-		return fmt.Errorf("push %q: %w", opts.Branch, err)
+	tag := ""
+	if !opts.AutoConfirm && outcome.Kind != git.PushRejected {
+		if tag, err = opts.Tag.ask(ctx, c, opts.Branch, remote); err != nil {
+			return err
+		}
 	}
-	fmt.Fprintf(c.IO().Out, "Pushed %q to %s.\n", opts.Branch, remote)
+
+	what := strconv.Quote(opts.Branch)
+	push := func() error { return c.PushBranch(ctx, opts.Branch) }
+	if tag != "" {
+		what += " and tag " + tag
+		push = func() error { return opts.Tag.push(ctx, opts.Branch, tag, false) }
+	}
+	if err := pushAndSay(c, what, remote, push); err != nil {
+		return err
+	}
 
 	if opts.PullRequest != nil && opts.PullRequest.Open != nil && !opts.NonInteractive {
 		if err := opts.PullRequest.Open(ctx); err != nil {
 			fmt.Fprintf(c.IO().Err, "warning: pull request: %v\n", err)
 		}
 	}
+
+	return nil
+}
+
+// proposeTagAlone offers a tag when the branch has nothing left to push: the
+// forge merged a pull request and the remote has the merge already. There is
+// no push to confirm, so the tag question is the only one.
+func proposeTagAlone(ctx context.Context, c Pusher, opts *Opts, remote string) error {
+	if opts.Tag == nil || !opts.Tag.Alone || opts.AutoConfirm || opts.NonInteractive {
+		return nil
+	}
+
+	tag, err := opts.Tag.ask(ctx, c, opts.Branch, remote)
+	if err != nil || tag == "" {
+		return err
+	}
+
+	return pushAndSay(c, "tag "+tag, remote, func() error { return opts.Tag.push(ctx, opts.Branch, tag, true) })
+}
+
+// pushAndSay runs push under a spinner and says that what was pushed.
+func pushAndSay(c Pusher, what, remote string, push func() error) error {
+	stop := c.IO().Spin("Pushing " + what + " to " + remote)
+	err := push()
+	stop()
+	if err != nil {
+		return fmt.Errorf("push %s: %w", what, err)
+	}
+	fmt.Fprintf(c.IO().Out, "Pushed %s to %s.\n", what, remote)
 
 	return nil
 }

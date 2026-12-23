@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -17,10 +18,30 @@ func TestPushDryRun(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PushDryRun: %v", err)
 		}
-		if ok {
-			t.Fatalf("ok = true, want false (no remote)")
+		if ok || out.Kind != PushUnknown {
+			t.Fatalf("got kind=%v ok=%v, want Unknown/false (no remote)", out.Kind, ok)
 		}
-		_ = out
+	})
+
+	t.Run("unreachable remote → Kind Unknown, ok=false, an error", func(t *testing.T) {
+		t.Parallel()
+		c, cloneDir, _ := newDiskRepoWithOrigin(t)
+		mustGit(t, cloneDir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+		out, ok, err := c.PushDryRun(t.Context(), "main")
+		if err == nil || ok || out.Kind != PushUnknown {
+			t.Fatalf("got kind=%v ok=%v err=%v, want Unknown/false and an error", out.Kind, ok, err)
+		}
+	})
+
+	t.Run("a tag named as the branch → the branch is previewed", func(t *testing.T) {
+		t.Parallel()
+		c, cloneDir, _ := newDiskRepoWithOrigin(t)
+		mustGit(t, cloneDir, "tag", "main")
+		commitFile(t, cloneDir, "ahead.txt")
+		out, ok, err := c.PushDryRun(t.Context(), "main")
+		if err != nil || !ok || out.Kind != PushFastForward {
+			t.Fatalf("got kind=%v ok=%v err=%v, want FastForward/true", out.Kind, ok, err)
+		}
 	})
 
 	t.Run("up-to-date main → Kind UpToDate, ok=false", func(t *testing.T) {
@@ -118,6 +139,25 @@ func TestPushBranch(t *testing.T) {
 		}
 	})
 
+	for _, branch := range []string{"main", "topic"} { // ahead of the remote, and new on it
+		t.Run("a tag named as the branch "+branch, func(t *testing.T) {
+			t.Parallel()
+			c, cloneDir, originDir := newDiskRepoWithOrigin(t)
+			mustGit(t, cloneDir, "tag", branch)
+			mustGit(t, cloneDir, "symbolic-ref", "HEAD", "refs/heads/"+branch)
+			commitFile(t, cloneDir, "ahead.txt")
+			if err := c.PushBranch(t.Context(), branch); err != nil {
+				t.Fatalf("PushBranch: %v", err)
+			}
+			if got, want := refAt(t, originDir, "refs/heads/"+branch), refAt(t, cloneDir, "refs/heads/"+branch); got != want {
+				t.Errorf("origin's branch is at %q, want %q", got, want)
+			}
+			if got := refAt(t, originDir, "refs/tags/"+branch); got != "" {
+				t.Errorf("origin got the tag %s, at %s", branch, got)
+			}
+		})
+	}
+
 	t.Run("no remote → no-op, nil error", func(t *testing.T) {
 		t.Parallel()
 		c, _ := newDiskRepo(t)
@@ -125,6 +165,18 @@ func TestPushBranch(t *testing.T) {
 			t.Fatalf("PushBranch with no remote: %v", err)
 		}
 	})
+}
+
+// refAt returns the object ref points to in the repository at dir, "" when the
+// repository has no such ref.
+func refAt(t *testing.T, dir, ref string) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "for-each-ref", "--format=%(objectname)", ref).Output()
+	if err != nil {
+		t.Fatalf("for-each-ref %s: %v", ref, err)
+	}
+
+	return strings.TrimSpace(string(out))
 }
 
 // mustGit runs a git command in dir and fails the test on error.

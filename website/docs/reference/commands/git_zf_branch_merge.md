@@ -18,6 +18,11 @@ The remote is fetched first. When it does not answer nothing is merged,
 whatever the strategy. A source whose remote branch holds commits the local
 one lacks is refused too: take them, then run the merge again.
 
+When the branch pushed is the base branch and its history holds a version tag
+(v1.2.3 or 1.2.3), the push first offers the next versions, or a name you
+type; the tag and the branch are pushed together or not at all. --push asks
+nothing and tags nothing.
+
 ```
 git zf branch merge [flags]
 ```

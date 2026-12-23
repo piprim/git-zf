@@ -27,6 +27,11 @@ Closing always merges. For a duplicate or an issue that will not be worked
 on, git zf issue abandon &lt;id&gt; closes it without a merge. --base, --push and
 --no-push apply with or without &lt;id&gt;.
 
+When the branch pushed is the base branch and its history holds a version tag
+(v1.2.3 or 1.2.3), the push first offers the next versions, or a name you
+type; the tag and the branch are pushed together or not at all. --push asks
+nothing and tags nothing.
+
 ```
 git zf issue close [<id>] [flags]
 ```

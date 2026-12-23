@@ -56,6 +56,7 @@ branch holds nothing your local one lacks: see
 9. **Branch deletion**, locally and on the remote, then a push proposal. For
    a branch still held by a kept worktree, confirming deletion keeps the
    local branch with a warning while the remote branch is still deleted.
+   A push of the base branch also offers [a version tag](commit.md#a-version-tag).
 
 :::warning
 Classic deletes the branch with `git branch -d`. Squash and Rebase need
@@ -216,7 +217,9 @@ branch. A branch held by a stale worktree entry is refused with a
 `git worktree prune` hint. With Rebase, if the commit is made on the source
 and the current branch cannot fast-forward to it, nothing was merged: the
 source is put back at the tip it had (a source that was only on the remote
-is removed again) and the merge fails with git's reason.
+is removed again) and the merge fails with git's reason. When the current
+branch is the base branch, its push also offers
+[a version tag](commit.md#a-version-tag).
 
 ## Commands used
 

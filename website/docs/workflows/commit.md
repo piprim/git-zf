@@ -112,6 +112,41 @@ After a push of a feature branch, when the tracker is GitHub or Forgejo,
 one more question offers to open a pull request. See
 [pull requests](pull-requests.md).
 
+### A version tag
+
+When the branch pushed is the base branch and its history holds a version
+tag, one more question comes after "Push":
+
+```
+Tag this commit? (last version: v0.21.4)
+> No tag
+  v0.21.5   patch
+  v0.22.0   minor
+  v1.0.0    major
+  Other…    type a name
+```
+
+Enter on the default pushes without a tag. A picked tag is a lightweight one
+on the tip of the branch, and goes with the branch in one push: both reach
+the remote or neither does, and a tag whose push failed is deleted here too.
+Ctrl+C pushes nothing.
+
+The last version is the highest `1.2.3` or `v1.2.3` in the history of the
+branch, and the proposals keep the `v` or its absence. Pre-releases and
+misspelled tags such as `v.0.21.5` or `v14.0` are ignored. A version whose tag
+exists already is not proposed.
+
+"Other…" asks for a name, and an empty one goes back to the list. Refused
+are a name git does not accept, the name of an existing tag or branch, and a
+misspelled version: `v1.2.3-rc.1` and `beta` pass, `v1.2` does not.
+
+Nothing is asked in a repository without a version tag (make the first one by
+hand), when the commit has a version tag already, or with `--push`, which
+tags nothing.
+
+A tag that only the remote has is not seen here, and makes the push fail:
+`git fetch <remote> --tags` brings it, then push again.
+
 ## Commands used
 
 - [`git zf commit`](../reference/commands/git_zf_commit.md)

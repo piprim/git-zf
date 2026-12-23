@@ -212,6 +212,9 @@ propose = true   # false: no command asks "push now?"; --push still pushes
 ```
 
 `--push` / `--no-push` on a command override the proposal for that run.
+`propose = false` turns off the question of
+[the version tag](../workflows/commit.md#a-version-tag) too, and `--push`
+never tags.
 
 ## `[review]`
 

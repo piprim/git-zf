@@ -50,13 +50,18 @@ func (c *Client) initSubmodules(ctx context.Context, path string, subs ...string
 		return
 	}
 
-	errW := io.Writer(os.Stderr)
+	fmt.Fprintf(c.errWriter(), "warning: submodules not updated in %s: %v\n"+
+		"run 'git -C %s submodule update --init --recursive' to retry\n", path, err, path)
+}
+
+// errWriter is where the client writes its warnings: Err, or os.Stderr when no
+// stream was injected. Read it at each write: a spinner replaces Err.
+func (c *Client) errWriter() io.Writer {
 	if c.io != nil && c.io.Err != nil {
-		errW = c.io.Err
+		return c.io.Err
 	}
 
-	fmt.Fprintf(errW, "warning: submodules not updated in %s: %v\n"+
-		"run 'git -C %s submodule update --init --recursive' to retry\n", path, err, path)
+	return os.Stderr
 }
 
 // UpdateMovedSubmodules checks out, in the client's working tree, the

@@ -29,7 +29,12 @@ naming convention. Issue branches are refused — use ` + "`git zf issue close`"
 
 The remote is fetched first. When it does not answer nothing is merged,
 whatever the strategy. A source whose remote branch holds commits the local
-one lacks is refused too: take them, then run the merge again.`,
+one lacks is refused too: take them, then run the merge again.
+
+When the branch pushed is the base branch and its history holds a version tag
+(v1.2.3 or 1.2.3), the push first offers the next versions, or a name you
+type; the tag and the branch are pushed together or not at all. --push asks
+nothing and tags nothing.`,
 		RunE: func(cmd *cobra.Command, _ []string) error { return b.mergeRunE(cmd, pf) },
 	}
 	cmdutil.AddPushFlags(cmd, &pf)
@@ -53,7 +58,8 @@ func (b Branch) mergeRunE(cmd *cobra.Command, pf cmdutil.PushFlags) error {
 func (b Branch) mergeDepsFor(c *git.Client, pf cmdutil.PushFlags) mergeDeps {
 	d := mergeDeps{
 		client: c, cfg: b.appConfig,
-		push: pf.Push, noPush: pf.NoPush, pushConfirm: pushflow.NewHuhConfirm(),
+		push: pf.Push, noPush: pf.NoPush,
+		pushConfirm: pushflow.NewHuhConfirm(), tagForms: pushflow.NewHuhTagForms(),
 	}
 	if b.appConfig.IssueTracker.Type != "" {
 		t, err := tracker.New(b.appConfig.IssueTracker)
@@ -73,19 +79,20 @@ type mergeDeps struct {
 	cfg          *config.AppConfig
 	push, noPush bool
 	pushConfirm  pushflow.ConfirmFunc
-	tracker      tracker.Tracker // nil ⇒ no forge
+	tagForms     pushflow.TagForms // the zero value never offers a version tag
+	tracker      tracker.Tracker   // nil ⇒ no forge
 }
 
 // runMerge merges a picked source branch into the current branch via the shared
 // mergeflow engine, refusing issue-branch sources and running the post-merge
 // delete/push steps.
 func runMerge(ctx context.Context, d mergeDeps, prompter MergePrompter) (err error) {
-	target, err := d.client.CurrentBranch()
+	// Not CurrentBranch, which says "heads/<name>" when a tag has that name.
+	target, err := d.client.HeadBranch(ctx)
 	if err != nil {
 		return fmt.Errorf("resolve current branch: %w", err)
 	}
-	// go-git reports a detached HEAD as the branch name "HEAD".
-	if target == "" || target == "HEAD" {
+	if target == "" {
 		return errors.New("checkout a branch before merging into it (HEAD is detached)")
 	}
 
@@ -322,7 +329,15 @@ func mergeFetched(ctx context.Context, d mergeDeps, prompter MergePrompter, targ
 		if rerr != nil {
 			return rerr //nolint:wrapcheck // pushflow already wraps
 		}
-		if perr := pushflow.Propose(ctx, d.client, pushflow.Opts{Branch: target, Skip: skip, AutoConfirm: auto}, d.pushConfirm); perr != nil {
+		opts := pushflow.Opts{Branch: target, Skip: skip, AutoConfirm: auto}
+		// After a merge by the forge the tag belongs where it merged, never on
+		// a fork, even when the fork still has to get the merge. The head tells
+		// a fork; ForgeMerge.Upstream does not: it is "" too for a fork whose
+		// upstream URL cannot be derived.
+		if !res.ViaForge || head == source.Name {
+			opts.Tag = pushflow.NewTagOffer(d.client, d.tagForms, res.ViaForge)
+		}
+		if perr := pushflow.Propose(ctx, d.client, opts, d.pushConfirm); perr != nil {
 			return perr //nolint:wrapcheck // pushflow already wraps
 		}
 	}

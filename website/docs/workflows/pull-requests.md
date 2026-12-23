@@ -35,13 +35,18 @@ A local base that holds commits the remote lacks is left as it is: the merge
 is done on the forge, a warning says the base was not fast-forwarded and a
 hint names the commands that list those commits and rebase them.
 
+After such a merge the base has nothing left to push. The question of
+[the version tag](commit.md#a-version-tag) then comes alone, and only the tag
+is pushed.
+
 ## From a fork
 
 Configure the upstream repository as the tracker's project and push to your
 fork as usual. The pull request is opened on the upstream with `you:branch`
 as its head, the owner being read from the remote's URL. Closing it through
 the forge fetches the base from the upstream, fast-forwards it locally and
-pushes it to your fork.
+pushes it to your fork. No version tag is offered then: it would go to the
+fork, not to the upstream.
 
 ## Commands used
 

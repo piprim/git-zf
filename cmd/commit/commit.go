@@ -27,10 +27,17 @@ type Commit struct {
 		ctx context.Context, cfg *config.AppConfig, defaults tui.CommitOption,
 		history *commitpkg.History, prefill map[string]any, entries []git.StatusEntry,
 	) ([]byte, tui.CommitOption, error)
+	// pushConfirm and tagForms are the questions of the push proposal.
+	pushConfirm pushflow.ConfirmFunc
+	tagForms    pushflow.TagForms
 }
 
 func New(appConfig *config.AppConfig) Commit {
-	return Commit{appConfig: appConfig}
+	return Commit{
+		appConfig:   appConfig,
+		pushConfirm: pushflow.NewHuhConfirm(),
+		tagForms:    pushflow.NewHuhTagForms(),
+	}
 }
 
 func (c Commit) GetRootCmd() *cobra.Command {
@@ -58,7 +65,12 @@ and prints one JSON object. What the form already holds is kept, and nothing
 is committed until the form is submitted.
 
 A push is proposed afterwards (--push / --no-push answer it), and after a
-push of a feature branch the forge may be offered a pull request.`
+push of a feature branch the forge may be offered a pull request.
+
+When the branch pushed is the base branch and its history holds a version tag
+(v1.2.3 or 1.2.3), the push first offers the next versions, or a name you
+type; the tag and the branch are pushed together or not at all. --push asks
+nothing and tags nothing.`
 	cmd := &cobra.Command{
 		Use:   "commit",
 		Short: "Record changes to the repository",
@@ -170,7 +182,7 @@ func (c Commit) runE(cmd *cobra.Command, flags tui.CommitOption, in commitInput)
 		return fmt.Errorf("failed to commit: %w", err)
 	}
 
-	return proposeCommitPush(cmd.Context(), client, c.appConfig, in)
+	return c.proposeCommitPush(cmd.Context(), client, in)
 }
 
 // issueFlag is what --issue asks for on the current branch. The zero value
@@ -252,16 +264,19 @@ func (f issueFlag) store(ctx context.Context, c *git.Client) error {
 }
 
 // proposeCommitPush offers to push the current branch after a successful commit,
-// enriched (on a git-zf issue branch) with a merge-vs-parent preview.
-func proposeCommitPush(ctx context.Context, client *git.Client, cfg *config.AppConfig, in commitInput) error {
+// enriched (on a git-zf issue branch) with a merge-vs-parent preview and (on
+// the base branch) with a version tag.
+func (c Commit) proposeCommitPush(ctx context.Context, client *git.Client, in commitInput) error {
+	cfg := c.appConfig
 	skip, auto, err := pushflow.ResolveFlags(in.push.Push, in.push.NoPush, cfg.Push.Propose)
 	if err != nil {
 		return err
 	}
 
-	branchName, err := client.CurrentBranch()
-	if err != nil {
-		return nil // detached/unknown HEAD → nothing to offer
+	// Not CurrentBranch: with a tag of the branch's name it says heads/<name>.
+	branchName, err := client.HeadBranch(ctx)
+	if err != nil || branchName == "" {
+		return nil //nolint:nilerr // detached/unknown HEAD → nothing to offer
 	}
 
 	parent, includeMerge := resolveCommitMergeParent(ctx, client, branchName, cfg.Branch.Base)
@@ -275,7 +290,8 @@ func proposeCommitPush(ctx context.Context, client *git.Client, cfg *config.AppC
 		Parent:              parent,
 		PullRequest: pullRequestOffer(client, cfg, branchName,
 			issueflow.HuhPullRequestConfirm()),
-	}, pushflow.NewHuhConfirm())
+		Tag: pushflow.NewTagOffer(client, c.tagForms, false),
+	}, c.pushConfirm)
 }
 
 // resolveCommitMergeParent returns the parent integration branch for the

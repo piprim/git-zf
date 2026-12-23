@@ -13,7 +13,6 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/piprim/git-zf/cmd/cmdutil"
 	"github.com/piprim/git-zf/cmd/issueflow"
-	"github.com/piprim/git-zf/cmd/pushflow"
 	"github.com/piprim/git-zf/git"
 	issuepkg "github.com/piprim/git-zf/issue"
 	"github.com/piprim/git-zf/tracker"
@@ -94,6 +93,30 @@ func (ir Issue) issueListRunE(cmd *cobra.Command, flags issueListFlags) error {
 	// No terminal on stdin (a script, a test): the table is printed, the TUI
 	// cannot open /dev/tty.
 	flags.stdout = flags.stdout || !term.IsTerminal(int(os.Stdin.Fd()))
+	infra, err := ir.listInfra(cmd, flags)
+	if err != nil {
+		return err
+	}
+
+	for {
+		pick, row, err := runList(ctx, cmd.OutOrStdout(), infra, flags)
+		if err != nil {
+			return err
+		}
+		reopen, err := ir.listAction(ctx, infra, huhRecordPrompter{}, issueflow.NewHuhStartPrompter(),
+			newHuhPrompter(infra.close.client, ir.appConfig), pick, row)
+		if !reopen {
+			return err
+		}
+		if err != nil {
+			fmt.Fprintln(infra.stderr, "error:", err)
+			tui.Pause(infra.stderr)
+		}
+	}
+}
+
+// listInfra is the production issueListInfra of one run of the table.
+func (ir Issue) listInfra(cmd *cobra.Command, flags issueListFlags) (issueListInfra, error) {
 	var (
 		t   tracker.Tracker
 		err error
@@ -107,11 +130,11 @@ func (ir Issue) issueListRunE(cmd *cobra.Command, flags issueListFlags) error {
 
 	client, err := cmdutil.NewClientForCmd(cmd, ir.appConfig)
 	if err != nil {
-		return fmt.Errorf("open repository: %w", err)
+		return issueListInfra{}, fmt.Errorf("open repository: %w", err)
 	}
 	mainClient, invokedFrom, err := cmdutil.NewMainClientForCmd(cmd, ir.appConfig)
 	if err != nil {
-		return fmt.Errorf("open main working tree: %w", err)
+		return issueListInfra{}, fmt.Errorf("open main working tree: %w", err)
 	}
 
 	infra := issueListInfra{
@@ -122,26 +145,13 @@ func (ir Issue) issueListRunE(cmd *cobra.Command, flags issueListFlags) error {
 		startFlags: flags.start,
 		close: closeDeps{
 			client: mainClient, cfg: ir.appConfig, tracker: t, invokedFrom: invokedFrom,
-			invokedBranch: invokedBranchFor(ctx, mainClient, invokedFrom), pushConfirm: pushflow.NewHuhConfirm(),
+			invokedBranch: invokedBranchFor(cmd.Context(), mainClient, invokedFrom),
 		},
 		table: &tui.IssueTableOptions{Status: flags.status},
 	}
+	infra.close.setPushForms()
 
-	for {
-		pick, row, err := runList(ctx, cmd.OutOrStdout(), infra, flags)
-		if err != nil {
-			return err
-		}
-		reopen, err := ir.listAction(ctx, infra, huhRecordPrompter{}, issueflow.NewHuhStartPrompter(),
-			newHuhPrompter(mainClient, ir.appConfig), pick, row)
-		if !reopen {
-			return err
-		}
-		if err != nil {
-			fmt.Fprintln(infra.stderr, "error:", err)
-			tui.Pause(infra.stderr)
-		}
-	}
+	return infra, nil
 }
 
 // listAction runs the command behind a key of the table once its program

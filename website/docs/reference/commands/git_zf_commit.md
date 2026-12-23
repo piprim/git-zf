@@ -33,6 +33,11 @@ is committed until the form is submitted.
 A push is proposed afterwards (--push / --no-push answer it), and after a
 push of a feature branch the forge may be offered a pull request.
 
+When the branch pushed is the base branch and its history holds a version tag
+(v1.2.3 or 1.2.3), the push first offers the next versions, or a name you
+type; the tag and the branch are pushed together or not at all. --push asks
+nothing and tags nothing.
+
 ```
 git zf commit [flags]
 ```

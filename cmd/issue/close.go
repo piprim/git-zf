@@ -51,6 +51,7 @@ type closeDeps struct {
 	// closeDeps directly, which disables the push step there.
 	push, noPush bool
 	pushConfirm  pushflow.ConfirmFunc
+	tagForms     pushflow.TagForms // the zero value never offers a version tag
 
 	// issueID is the <id> argument ("" without one): the candidates are then
 	// the in-progress branches of that issue alone.
@@ -69,7 +70,6 @@ func CloseIssue(ctx context.Context, ioStreams *pkg.IO, cfg *config.AppConfig, i
 	if err != nil {
 		return err
 	}
-	deps.pushConfirm = pushflow.NewHuhConfirm()
 	deps.issueID, deps.branchName = issueSlug, branchName
 
 	return runClose(ctx, deps, newHuhPrompter(deps.client, cfg))
@@ -101,7 +101,16 @@ func buildCloseDeps(ctx context.Context, ioStreams *pkg.IO, cfg *config.AppConfi
 		}
 	}
 
+	deps.setPushForms()
+
 	return deps, nil
+}
+
+// setPushForms sets the forms of the push step: always both, so no way into
+// the close asks for the push without offering the version tag.
+func (d *closeDeps) setPushForms() {
+	d.pushConfirm = pushflow.NewHuhConfirm()
+	d.tagForms = pushflow.NewHuhTagForms()
 }
 
 // invokedBranchFor resolves the branch checked out in the working tree the
@@ -167,7 +176,12 @@ An ID that is neither an issue nor a branch is an error.
 
 Closing always merges. For a duplicate or an issue that will not be worked
 on, git zf issue abandon <id> closes it without a merge. --base, --push and
---no-push apply with or without <id>.`,
+--no-push apply with or without <id>.
+
+When the branch pushed is the base branch and its history holds a version tag
+(v1.2.3 or 1.2.3), the push first offers the next versions, or a name you
+type; the tag and the branch are pushed together or not at all. --push asks
+nothing and tags nothing.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return i.closeRunE(cmd, args, base, pf) },
 	}
@@ -189,7 +203,6 @@ func (i Issue) closeRunE(cmd *cobra.Command, args []string, base string, pf cmdu
 	}
 	deps.baseOverride = base
 	deps.push, deps.noPush = pf.Push, pf.NoPush
-	deps.pushConfirm = pushflow.NewHuhConfirm()
 	if len(args) > 0 {
 		deps.issueID = args[0]
 	}
@@ -390,7 +403,16 @@ func runClose(ctx context.Context, deps closeDeps, prompter ClosePrompter) error
 		fmt.Fprintf(deps.client.IO().Out, "Branch %q merged into %q and closed.\n", picked.BranchName, base)
 	}
 
-	return proposeClosePush(ctx, deps, base)
+	// After a merge by the forge the tag belongs where it merged, never on a
+	// fork, even when the fork still has to get the merge. The head tells a
+	// fork; ForgeMerge.Upstream does not: it is "" too for a fork whose
+	// upstream URL cannot be derived.
+	var tag *pushflow.TagOffer
+	if !res.ViaForge || head == picked.BranchName {
+		tag = pushflow.NewTagOffer(deps.client, deps.tagForms, res.ViaForge)
+	}
+
+	return proposeClosePush(ctx, &deps, base, tag)
 }
 
 // openSubTasks returns the slugs of the sub-tasks of slug that are not done: a
@@ -860,8 +882,9 @@ func doDeleteBranch(
 }
 
 // proposeClosePush offers to push the merge target (base) after a successful
-// close. No-op when no confirm was wired (tests) or when gating/skip applies.
-func proposeClosePush(ctx context.Context, deps closeDeps, base string) error {
+// close, with the offer of a version tag (nil for none). No-op when no confirm
+// was wired (tests) or when gating/skip applies.
+func proposeClosePush(ctx context.Context, deps *closeDeps, base string, tag *pushflow.TagOffer) error {
 	if deps.pushConfirm == nil {
 		return nil
 	}
@@ -873,6 +896,7 @@ func proposeClosePush(ctx context.Context, deps closeDeps, base string) error {
 		Branch:      base,
 		Skip:        skip,
 		AutoConfirm: auto,
+		Tag:         tag,
 	}, deps.pushConfirm)
 }
 

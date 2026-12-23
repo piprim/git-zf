@@ -625,6 +625,41 @@ to the fork.
     mise exec -- go test ./cmd/issueflow/... -run "TestPullRequestHead" -v
     mise exec -- go test ./cmd/branch/... -run "^TestRunPr_FromAFork" -v
 
+### Testing the version tag question
+
+A push of the base branch by `commit`, `issue close` or `branch merge` offers
+the next versions and pushes the picked tag with the branch, or neither. The
+rules live in `git/version_tag.go`: which tag is the last version, what is
+proposed, which name is refused (pure functions), then `VersionTags`,
+`TagNameCheck`, `PushBranchAndTag` and `PushTagAlone`. Every push gives full
+ref names (`fullRefspec`): a tag may have the branch's name, so the target is
+read with `HeadBranch`, never `CurrentBranch`.
+
+The question is `pushflow.TagOffer` on `Opts.Tag` (`cmd/pushflow/tag.go`): nil
+opens no form, which is what `review`, `branch pr` and a rig that sets no
+`tagForms` get. `--push` never asks and never tags. Whatever sets the push
+confirm of the three commands sets the tag forms too: `commit.New`,
+`mergeDepsFor`, and `closeDeps.setPushForms` for `buildCloseDeps` and
+`listInfra`.
+
+`TagOffer.Alone` offers the tag with nothing left to push, after a merge by the
+forge. After such a merge the caller sets `Opts.Tag` only when
+`issueflow.PullRequestHead` is the bare branch: from a fork the tag would go to
+the fork, also when the fork missed the merge and its base is still to push.
+`ForgeMerge.Upstream` is not that test, it is `""` too for a fork whose upstream
+URL cannot be derived.
+
+The push of a tag runs under `tui.InterruptContext`: ctrl+c cancels git and not
+the process, so the tag just created is deleted. The check `TagNameCheck`
+returns never asks the remote, it runs inside a form: the remote's branches are
+read once before it. `gittest.SSHRemote` stands in for ssh when a test needs
+the URL of a forge.
+
+    mise exec -- go test ./git/... -run "TestLastVersion|TestNextVersions|TestTagNameError|TestVersionTags|TestTagNameCheck|TestPushBranch|TestPushTagAlone|TestPushDryRun" -v
+    mise exec -- go test ./tui/... -run "TestTagSelect|TestTagName" -v
+    mise exec -- go test ./cmd/pushflow/... -run "TestNewTagOffer|TestPropose_Tag" -v
+    mise exec -- go test ./cmd/commit/... ./cmd/branch/... ./cmd/issue/... -run "VersionTag" -v
+
 ### Testing the sticky issue of `commit`
 
 `git zf commit --issue <id>` refers the commits of a plain branch to one

@@ -11,8 +11,10 @@ import (
 type PushKind int
 
 const (
+	// PushUnknown means the preview could not be read. The zero value.
+	PushUnknown PushKind = iota
 	// PushUpToDate means the remote already has the branch tip (nothing to push).
-	PushUpToDate PushKind = iota
+	PushUpToDate
 	// PushNewBranch means the branch does not yet exist on the remote.
 	PushNewBranch
 	// PushFastForward means the remote branch would advance by fast-forward.
@@ -27,13 +29,20 @@ type PushOutcome struct {
 	Summary string // friendly line for the preview, e.g. "abc1234..def5678" or "[new branch]"
 }
 
-// PushDryRun runs `git push --porcelain --dry-run <remote> <branch>:<branch>`
-// (under LC_ALL=C) and parses the per-ref porcelain flag char into a PushOutcome.
+// fullRefspec pushes ref to the ref of the same name. ref is a full name: git
+// refuses `main:main` as ambiguous once a tag has the branch's name.
+func fullRefspec(ref string) string { return ref + ":" + ref }
+
+// PushDryRun runs `git push --porcelain --dry-run <remote> <branch>`, the
+// branch given as a full ref name (under LC_ALL=C), and parses the per-ref
+// porcelain flag char into a PushOutcome.
 // The remote is contacted for ref negotiation but no objects transfer, so the
 // result reflects the true remote state. ok is false (caller skips the proposal)
 // when no remote is configured, when the branch is up to date, or when the
 // dry-run output cannot be parsed. A real dry-run command failure (e.g. remote
-// unreachable) returns a wrapped error with ok=false.
+// unreachable) returns a wrapped error with ok=false. Of these, only the
+// branch that is up to date has the kind PushUpToDate: the others are
+// PushUnknown.
 func (c *Client) PushDryRun(ctx context.Context, branch string) (PushOutcome, bool, error) {
 	remote, err := c.Remote()
 	if err != nil {
@@ -43,7 +52,7 @@ func (c *Client) PushDryRun(ctx context.Context, branch string) (PushOutcome, bo
 		return PushOutcome{}, false, nil
 	}
 
-	cmd := c.gitCmd(ctx, "push", "--porcelain", "--dry-run", remote, branch+":"+branch)
+	cmd := c.gitCmd(ctx, "push", "--porcelain", "--dry-run", remote, fullRefspec("refs/heads/"+branch))
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, runErr := cmd.CombinedOutput()
 
@@ -98,8 +107,9 @@ func parsePushPorcelain(out string) (PushOutcome, bool) {
 	return PushOutcome{}, false
 }
 
-// PushBranch runs `git push <remote> <branch>:<branch>` through the interactive
-// IO streams (live progress). Never uses --force. No-op when no remote.
+// PushBranch runs `git push <remote> <branch>`, the branch given as a full ref
+// name, through the interactive IO streams (live progress). Never uses
+// --force. No-op when no remote.
 func (c *Client) PushBranch(ctx context.Context, branch string) error {
 	remote, err := c.Remote()
 	if err != nil {
@@ -111,7 +121,7 @@ func (c *Client) PushBranch(ctx context.Context, branch string) error {
 
 	root := c.root
 
-	if err := c.runInteractive(ctx, root, "push", remote, branch+":"+branch); err != nil {
+	if err := c.runInteractive(ctx, root, "push", remote, fullRefspec("refs/heads/"+branch)); err != nil {
 		return fmt.Errorf("push %s: %w", branch, err)
 	}
 	return nil
