@@ -698,3 +698,64 @@ func TestMirror_NewStartUsesTrackerNumber(t *testing.T) {
 		}
 	})
 }
+
+// `m` in the table: with the mirror on the list never asks the tracker, so
+// "mine" comes from the name of the user the last sync kept in the clone.
+func TestMirror_ListAssignedToMe(t *testing.T) {
+	t.Parallel()
+
+	rig, ft, m := newMirrorRig(t)
+	ctx := t.Context()
+	mine, shared, theirs := fromTracker("42", "Mine", "open"), fromTracker("43", "Shared", "open"), fromTracker("44", "Theirs", "open")
+	mine.AssignedToMe, mine.Assignees = true, []string{"alice-login"}
+	shared.AssignedToMe, shared.Assignees = true, []string{"bob", "alice-login"}
+	theirs.Assignees = []string{"bob"}
+	ft.ProjectIssues = []tracker.Issue{mine, shared, theirs}
+	if err := runNew(ctx, rig.client, rig.cfg, issuepkg.NewIssue{Title: "Local", Assign: true}, nil, nil); err != nil {
+		t.Fatalf("runNew: %v", err)
+	}
+	local := rig.onlyRecord(t)
+
+	infra := issueListInfra{tracker: ft, mirror: m, stderr: rig.stderr, client: rig.client}
+	assigned := func(t *testing.T) map[string]bool {
+		t.Helper()
+		rows, err := buildRows(ctx, infra, "")
+		if err != nil {
+			t.Fatalf("buildRows: %v", err)
+		}
+		out := make(map[string]bool, len(rows))
+		for _, r := range rows {
+			out[r.Title] = r.AssignedToMe
+		}
+
+		return out
+	}
+
+	before := assigned(t)
+	t.Run("an issue assigned to the clone's git identity is mine before any sync", func(t *testing.T) {
+		if !before[local.Title] {
+			t.Errorf("assigned to me = %v", before)
+		}
+	})
+
+	if err := runSync(ctx, rig.client, m); err != nil {
+		t.Fatalf("runSync: %v", err)
+	}
+	after := assigned(t)
+
+	t.Run("the issues the tracker assigns to the user are mine, alone or shared", func(t *testing.T) {
+		if !after["Mine"] || !after["Shared"] {
+			t.Errorf("assigned to me = %v", after)
+		}
+	})
+	t.Run("an issue assigned to someone else is not", func(t *testing.T) {
+		if mineToo, ok := after["Theirs"]; !ok || mineToo {
+			t.Errorf("assigned to me = %v", after)
+		}
+	})
+	t.Run("the list did not ask the tracker for it", func(t *testing.T) {
+		if ft.ListCalls != 1 {
+			t.Errorf("listings = %d, want the sync's one", ft.ListCalls)
+		}
+	})
+}

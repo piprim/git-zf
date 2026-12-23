@@ -218,6 +218,16 @@ the fields on the issue, or through `Edit` for a reassignment in the web UI.
     mise exec -- go test ./issue/... -run "TestFold_AuthorAndAssignees|TestReconcile_AuthorAndAssignees|TestAssignedCell|TestRecordRow_Assignee" -v
     mise exec -- go test ./cmd/issue/... -run "AuthorAndAssignee|TestBuildRows_TrackerAndRepository" -v
 
+`m` (mine) in `issue list` reads `Row.AssignedToMe`. With the mirror on the
+list never asks the tracker: `Reconcile` keeps the name the tracker's
+assignees give the user in the clone's config (`zf.tracker-user`,
+`git.Client.TrackerUser`; `trackerUser` reads it from the listing, no adapter
+names the user) and `mergeRepoIssues` compares it, and the git identity for an
+issue assigned locally, with `Record.AssignedTo()` (`assignedToMe`).
+
+    mise exec -- go test ./git/... ./issue/... -run "TestTrackerUser|TestReconcile_TrackerUser" -v
+    mise exec -- go test ./cmd/issue/... -run "^TestMirror_ListAssignedToMe" -v
+
 The fake's `Edit` and `WebComment` play the tracker's web UI (not recorded, the
 issue's `UpdatedAt` moves); `StatusIsLabel` makes it behave like Redmine. A
 reconcile runs state, content, state again, then writes `tracker_seen`; a

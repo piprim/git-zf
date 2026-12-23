@@ -170,6 +170,7 @@ func mergeRepoIssues(ctx context.Context, deps StartDeps, rows []issue.Row) ([]i
 		byDisplayID[records[i].DisplayID()] = &records[i]
 	}
 
+	mine := assignedToMe(ctx, deps.Client)
 	out := rows
 	started := make(map[string]bool, len(out))
 	for i := range out {
@@ -191,16 +192,35 @@ func mergeRepoIssues(ctx context.Context, deps StartDeps, rows []issue.Row) ([]i
 		out[i].Title, out[i].Labels, out[i].State = rr.Title, rr.Labels, rr.State
 		out[i].TrackerStatus, out[i].TrackerID, out[i].CreatedAt = rr.TrackerStatus, rr.TrackerID, rr.CreatedAt
 		out[i].Assignee = rr.Assignee
+		out[i].AssignedToMe = out[i].AssignedToMe || mine(rec)
 	}
 
 	for i := range records {
 		if started[records[i].ID] {
 			continue
 		}
-		out = append(out, issue.RecordRow(&records[i]))
+		row := issue.RecordRow(&records[i])
+		row.AssignedToMe = mine(&records[i])
+		out = append(out, row)
 	}
 
 	return out, nil
+}
+
+// assignedToMe returns the test of a record being the user's, without asking
+// the tracker: one of its assignees is the name the tracker gives the user,
+// which the last sync of the mirror kept in the clone, or, for an issue
+// assigned in the repository, the clone's git identity. A name that cannot
+// be read matches nothing: the listing goes on, its "mine" filter empty.
+func assignedToMe(ctx context.Context, c *git.Client) func(*issue.Record) bool {
+	user, _ := c.TrackerUser(ctx)
+	identity, _ := c.ConfigUser(ctx)
+
+	return func(rec *issue.Record) bool {
+		return slices.ContainsFunc(rec.AssignedTo(), func(name string) bool {
+			return name != "" && (name == user || name == identity)
+		})
+	}
 }
 
 func buildFromBranches(ctx context.Context, c *git.Client) ([]issue.Row, error) {
