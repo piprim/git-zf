@@ -221,10 +221,11 @@ the fields on the issue, or through `Edit` for a reassignment in the web UI.
 `m` (mine) in `issue list` reads `Row.AssignedToMe`. With the mirror on the
 list never asks the tracker: `Reconcile` keeps the name the tracker's
 assignees give the user in the clone's config (`zf.tracker-user`,
-`git.Client.TrackerUser`; `trackerUser` reads it from the listing, no adapter
-names the user) and `mergeRepoIssues` compares it, and the git identity for an
+`git.Client.TrackerUser`; `rememberUser` asks `tracker.Tracker.CurrentUser`,
+the fake's `User` and `UserErr`) and `mergeRepoIssues` compares it, and the git identity for an
 issue assigned locally, with `Record.AssignedTo()` (`assignedToMe`).
 
+    mise exec -- go test ./tracker/... -run "CurrentUser" -v
     mise exec -- go test ./git/... ./issue/... -run "TestTrackerUser|TestReconcile_TrackerUser" -v
     mise exec -- go test ./cmd/issue/... -run "^TestMirror_ListAssignedToMe" -v
 

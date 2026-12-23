@@ -707,10 +707,9 @@ func TestMirror_ListAssignedToMe(t *testing.T) {
 	rig, ft, m := newMirrorRig(t)
 	ctx := t.Context()
 	mine, shared, theirs := fromTracker("42", "Mine", "open"), fromTracker("43", "Shared", "open"), fromTracker("44", "Theirs", "open")
-	mine.AssignedToMe, mine.Assignees = true, []string{"alice-login"}
-	shared.AssignedToMe, shared.Assignees = true, []string{"bob", "alice-login"}
+	mine.Assignees, shared.Assignees = []string{"alice-login"}, []string{"bob", "alice-login"}
 	theirs.Assignees = []string{"bob"}
-	ft.ProjectIssues = []tracker.Issue{mine, shared, theirs}
+	ft.ProjectIssues, ft.User = []tracker.Issue{mine, shared, theirs}, "alice-login"
 	if err := runNew(ctx, rig.client, rig.cfg, issuepkg.NewIssue{Title: "Local", Assign: true}, nil, nil); err != nil {
 		t.Fatalf("runNew: %v", err)
 	}

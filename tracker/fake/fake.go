@@ -54,6 +54,10 @@ type Tracker struct {
 	// when non-nil, is returned by it.
 	RecordedAssigns []string
 	AssignErr       error
+	// User is the authenticated user as the assignees name them, UserErr
+	// what CurrentUser fails with.
+	User    string
+	UserErr error
 	// ClosingStatuses are the status names that close an issue when
 	// UpdateIssueStatus applies them. Any other name becomes the issue's
 	// listed status.
@@ -244,6 +248,14 @@ func (t *Tracker) CreateIssue(_ context.Context, title, description string) (tra
 	t.ProjectIssues = append(t.ProjectIssues, iss)
 
 	return t.view(iss, false), nil
+}
+
+// CurrentUser returns User, or UserErr when it is set.
+func (t *Tracker) CurrentUser(_ context.Context) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return t.User, t.UserErr
 }
 
 // AssignToMe records the call and lists the issue as assigned to the user.

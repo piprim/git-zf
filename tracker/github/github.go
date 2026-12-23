@@ -157,6 +157,12 @@ func (a *githubAdapter) me(ctx context.Context) (string, error) {
 	return a.meLogin, nil
 }
 
+// CurrentUser returns the authenticated user's login, which is how GitHub
+// names an assignee.
+func (a *githubAdapter) CurrentUser(ctx context.Context) (string, error) {
+	return a.me(ctx)
+}
+
 // AssignToMe adds the authenticated user to the issue's assignees via
 // POST /repos/{owner}/{repo}/issues/{number}/assignees.
 func (a *githubAdapter) AssignToMe(ctx context.Context, issueID string) error {

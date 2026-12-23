@@ -108,6 +108,28 @@ func TestFake_Mirror(t *testing.T) {
 	})
 }
 
+func TestFake_CurrentUser(t *testing.T) {
+	t.Parallel()
+
+	t.Run("User is returned", func(t *testing.T) {
+		t.Parallel()
+
+		ft := &Tracker{User: "alice"}
+		if name, err := ft.CurrentUser(t.Context()); err != nil || name != "alice" {
+			t.Errorf("CurrentUser = %q, %v", name, err)
+		}
+	})
+
+	t.Run("UserErr is returned", func(t *testing.T) {
+		t.Parallel()
+
+		ft := &Tracker{UserErr: errors.New("forbidden")}
+		if _, err := ft.CurrentUser(t.Context()); err == nil {
+			t.Error("CurrentUser: no error")
+		}
+	})
+}
+
 func TestFake_AssignToMe(t *testing.T) {
 	t.Parallel()
 

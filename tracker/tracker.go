@@ -121,6 +121,11 @@ type Tracker interface {
 	SetIssueOpen(ctx context.Context, issueID string, open bool) error
 	// AssignToMe makes the authenticated user the assignee of issueID.
 	AssignToMe(ctx context.Context, issueID string) error
+	// CurrentUser returns the authenticated user as Assignees names them:
+	// the login on GitHub and Forgejo, the user's name on Redmine. It is ""
+	// with no error when the tracker cannot tell yet (Redmine, as long as no
+	// issue was ever assigned to the user).
+	CurrentUser(ctx context.Context) (string, error)
 }
 
 // ErrLabelRule is returned by SetLabels when the set breaks a rule of the

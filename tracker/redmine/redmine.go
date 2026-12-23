@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/piprim/git-zf/config"
+	"github.com/piprim/git-zf/internal/text"
 	"github.com/piprim/git-zf/tracker"
 )
 
@@ -174,6 +175,32 @@ func (a *redmineAdapter) me(ctx context.Context) (int, error) {
 	}
 
 	return a.meID, nil
+}
+
+// CurrentUser returns the authenticated user's name as Redmine writes it on
+// an issue assigned to them. The format of a name is a setting of the
+// instance, so it is read from such an issue, open or closed, in any project,
+// and never built from the user's first and last names: "" when the user was
+// never assigned one, which leaves nothing to tell theirs from.
+func (a *redmineAdapter) CurrentUser(ctx context.Context) (string, error) {
+	me, err := a.me(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	// The numeric ID, not "me": that one also matches the user's groups.
+	var payload issuesResponse
+	path := "/issues.json?status_id=*&limit=1&assigned_to_id=" + strconv.Itoa(me)
+	if _, err := a.getJSON(ctx, path, &payload); err != nil {
+		return "", fmt.Errorf("redmine: current user's name: %w", err)
+	}
+	for i := range payload.Issues {
+		if to := payload.Issues[i].AssignedTo; to != nil && to.ID == me {
+			return text.Line(to.Name), nil
+		}
+	}
+
+	return "", nil
 }
 
 // AssignToMe makes the authenticated user the issue's assignee.

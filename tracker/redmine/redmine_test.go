@@ -533,6 +533,78 @@ func withProjects(ids ...string) []config.TrackerProject {
 	return out
 }
 
+func TestCurrentUser(t *testing.T) {
+	t.Parallel()
+
+	// serve answers the user's ID 7 and issues as the one issue assigned to it.
+	serve := func(t *testing.T, issues string, query *string) tracker.Tracker {
+		t.Helper()
+
+		return newTestAdapterWithHandler(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/users/current.json":
+				fmt.Fprint(w, `{"user":{"id":7,"login":"me"}}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/issues.json":
+				*query = r.URL.RawQuery
+				fmt.Fprint(w, `{"issues":`+issues+`}`)
+			default:
+				http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusBadRequest)
+			}
+		})
+	}
+
+	t.Run("the name is the one Redmine writes on an issue assigned to the user", func(t *testing.T) {
+		t.Parallel()
+
+		var query string
+		a := serve(t, `[{"id":3,"assigned_to":{"id":7,"name":"Martin Alice"}}]`, &query)
+		name, err := a.CurrentUser(t.Context())
+
+		t.Run("the name as formatted by the instance", func(t *testing.T) {
+			if err != nil || name != "Martin Alice" {
+				t.Errorf("CurrentUser = %q, %v", name, err)
+			}
+		})
+		t.Run("asked by the user's ID, closed issues included", func(t *testing.T) {
+			q, _ := url.ParseQuery(query)
+			if q.Get("assigned_to_id") != "7" || q.Get("status_id") != "*" || q.Get("limit") != "1" {
+				t.Errorf("query = %q", query)
+			}
+		})
+	})
+
+	t.Run("a user never assigned an issue has no name yet", func(t *testing.T) {
+		t.Parallel()
+
+		var query string
+		a := serve(t, `[]`, &query)
+		if name, err := a.CurrentUser(t.Context()); err != nil || name != "" {
+			t.Errorf("CurrentUser = %q, %v", name, err)
+		}
+	})
+
+	t.Run("an issue assigned to someone else is not read", func(t *testing.T) {
+		t.Parallel()
+
+		var query string
+		a := serve(t, `[{"id":3,"assigned_to":{"id":9,"name":"A Group"}}]`, &query)
+		if name, err := a.CurrentUser(t.Context()); err != nil || name != "" {
+			t.Errorf("CurrentUser = %q, %v", name, err)
+		}
+	})
+
+	t.Run("a server error is reported", func(t *testing.T) {
+		t.Parallel()
+
+		a := newTestAdapterWithHandler(t, func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "down", http.StatusInternalServerError)
+		})
+		if _, err := a.CurrentUser(t.Context()); err == nil || !strings.Contains(err.Error(), "500") {
+			t.Errorf("err = %v", err)
+		}
+	})
+}
+
 func TestAssignToMe(t *testing.T) {
 	t.Parallel()
 

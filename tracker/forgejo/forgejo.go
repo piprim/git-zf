@@ -289,6 +289,12 @@ func (a *forgejoAdapter) me(ctx context.Context) (string, error) {
 	return a.meLogin, nil
 }
 
+// CurrentUser returns the authenticated user's login, which is how Forgejo
+// names an assignee.
+func (a *forgejoAdapter) CurrentUser(ctx context.Context) (string, error) {
+	return a.me(ctx)
+}
+
 // AssignToMe makes the authenticated user the issue's one assignee via
 // PATCH /repos/{owner}/{repo}/issues/{number}.
 func (a *forgejoAdapter) AssignToMe(ctx context.Context, issueID string) error {

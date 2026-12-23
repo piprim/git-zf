@@ -1317,6 +1317,37 @@ func TestListIssues_ProjectContent(t *testing.T) {
 	})
 }
 
+func TestCurrentUser(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the token's login, which is how an assignee is named", func(t *testing.T) {
+		t.Parallel()
+
+		a := newMirrorAdapter(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/api/v1/user" {
+				http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusBadRequest)
+
+				return
+			}
+			fmt.Fprint(w, `{"login": "alice"}`)
+		})
+		if name, err := a.CurrentUser(t.Context()); err != nil || name != "alice" {
+			t.Errorf("CurrentUser = %q, %v", name, err)
+		}
+	})
+
+	t.Run("a server error is reported", func(t *testing.T) {
+		t.Parallel()
+
+		a := newMirrorAdapter(t, func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "down", http.StatusInternalServerError)
+		})
+		if _, err := a.CurrentUser(t.Context()); err == nil || !strings.Contains(err.Error(), "500") {
+			t.Errorf("err = %v", err)
+		}
+	})
+}
+
 func TestAssignToMe(t *testing.T) {
 	t.Parallel()
 

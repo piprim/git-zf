@@ -87,11 +87,6 @@ func (m *Mirror) Reconcile(ctx context.Context, c *git.Client) (MirrorResult, er
 		return res, fmt.Errorf("list tracker issues: %w", err)
 	}
 	m.labels = nil
-	if me := trackerUser(listed); me != "" {
-		if err := c.SetTrackerUser(ctx, me); err != nil {
-			res.warnf("%v", err)
-		}
-	}
 
 	// The fold warnings of List are not reported here: the command prints
 	// them from its own read, and would otherwise print them twice.
@@ -145,6 +140,9 @@ func (m *Mirror) Reconcile(ctx context.Context, c *git.Client) (MirrorResult, er
 	// The records a heal touched were read before it: in sync, or still bare.
 	records = slices.DeleteFunc(records, func(rec Record) bool { return healed[rec.ID] })
 	changed = append(changed, m.syncRecords(ctx, c, records, open, &res)...)
+	// After the export: Redmine names its user from an issue assigned to
+	// them, which the user's first one is only once exported.
+	m.rememberUser(ctx, c, res.warnf)
 
 	// One push for every record touched; one line, not one per issue, when
 	// the remote is off.
@@ -155,32 +153,22 @@ func (m *Mirror) Reconcile(ctx context.Context, c *git.Client) (MirrorResult, er
 	return res, nil
 }
 
-// trackerUser is the name the tracker's assignees give the authenticated
-// user: the one name every listed issue assigned to them holds. It is "" when
-// no issue is theirs or when several names fit; the caller then keeps the
-// name it had.
-//
-// ponytail: read from the listing, so that no adapter has to name the user
-// as its assignees do (Redmine formats a name per instance). A user who
-// shares every one of their issues with the same person is never named: ask
-// the adapters for the name if that shows up.
-func trackerUser(listed []tracker.Issue) string {
-	var names []string
-	for i := range listed {
-		iss := &listed[i]
-		switch {
-		case !iss.AssignedToMe || len(iss.Assignees) == 0:
-		case names == nil:
-			names = slices.Clone(iss.Assignees)
-		default:
-			names = slices.DeleteFunc(names, func(n string) bool { return !slices.Contains(iss.Assignees, n) })
-		}
-	}
-	if len(names) != 1 {
-		return ""
-	}
+// rememberUser keeps the tracker's name of the user in the clone, for the
+// listings that tell the user's issues without asking the tracker. A failure
+// is a warning; a tracker that cannot tell yet leaves the name it had.
+func (m *Mirror) rememberUser(ctx context.Context, c *git.Client, warn func(string, ...any)) {
+	me, err := m.Tracker.CurrentUser(ctx)
+	if err != nil {
+		warn("read the tracker's user: %v", err)
 
-	return names[0]
+		return
+	}
+	if me == "" {
+		return
+	}
+	if err := c.SetTrackerUser(ctx, me); err != nil {
+		warn("%v", err)
+	}
 }
 
 // index reads the records the mirror owns: the tracker numbers they link to,

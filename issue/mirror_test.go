@@ -1615,52 +1615,11 @@ func TestReconcile_AuthorAndAssignees(t *testing.T) {
 	})
 }
 
-func TestTrackerUser(t *testing.T) {
-	t.Parallel()
-
-	assigned := func(mine bool, names ...string) tracker.Issue {
-		return tracker.Issue{AssignedToMe: mine, Assignees: names}
-	}
-
-	tests := []struct {
-		name     string
-		listed   []tracker.Issue
-		expected string
-	}{
-		{name: "no issue", expected: ""},
-		{name: "no issue of the user", listed: []tracker.Issue{assigned(false, "bob")}, expected: ""},
-		{name: "one issue, one assignee", listed: []tracker.Issue{assigned(false, "bob"), assigned(true, "alice")}, expected: "alice"},
-		{
-			name:     "a shared issue is told apart by another one",
-			listed:   []tracker.Issue{assigned(true, "bob", "alice"), assigned(true, "alice", "carol")},
-			expected: "alice",
-		},
-		{name: "every issue shared with the same person names nobody", listed: []tracker.Issue{assigned(true, "bob", "alice")}, expected: ""},
-		{
-			name:     "an issue flagged without a name is skipped",
-			listed:   []tracker.Issue{assigned(true), assigned(true, "alice")},
-			expected: "alice",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := trackerUser(tt.listed); got != tt.expected {
-				t.Errorf("trackerUser = %q, want %q", got, tt.expected)
-			}
-		})
-	}
-}
-
 func TestReconcile_TrackerUser(t *testing.T) {
 	t.Parallel()
 
 	c := newRepo(t, "alice", "")
-	iss := trackerIssue("42", "A")
-	iss.AssignedToMe, iss.Assignees = true, []string{"alice-login"}
-	ft := &fake.Tracker{ProjectIssues: []tracker.Issue{iss}}
+	ft := &fake.Tracker{ProjectIssues: []tracker.Issue{trackerIssue("42", "A")}, User: "alice-login"}
 	m := newTestMirror(ft)
 	mustReconcile(t, m, c)
 
@@ -1670,11 +1629,54 @@ func TestReconcile_TrackerUser(t *testing.T) {
 		}
 	})
 
-	ft.Edit("42", func(i *tracker.Issue) { i.AssignedToMe, i.Assignees = false, []string{"bob"} })
+	ft.User = ""
 	mustReconcile(t, m, c)
 
-	t.Run("a listing that names nobody keeps the name", func(t *testing.T) {
+	t.Run("a tracker that cannot tell yet leaves the name", func(t *testing.T) {
 		if me, err := c.TrackerUser(t.Context()); err != nil || me != "alice-login" {
+			t.Errorf("TrackerUser = %q, %v", me, err)
+		}
+	})
+
+	ft.User, ft.UserErr = "renamed", errors.New("forbidden")
+	res := mustReconcile(t, m, c)
+
+	t.Run("a failure is a warning and leaves the name", func(t *testing.T) {
+		me, err := c.TrackerUser(t.Context())
+		if err != nil || me != "alice-login" {
+			t.Errorf("TrackerUser = %q, %v", me, err)
+		}
+		if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "forbidden") {
+			t.Errorf("warnings = %q", res.Warnings)
+		}
+	})
+}
+
+// namedOnceAssigned is a tracker that can name its user only once an issue
+// was assigned to them, as Redmine does.
+type namedOnceAssigned struct{ *fake.Tracker }
+
+func (n namedOnceAssigned) CurrentUser(_ context.Context) (string, error) {
+	if len(n.RecordedAssigns) == 0 {
+		return "", nil
+	}
+
+	return "Martin Alice", nil
+}
+
+func TestReconcile_TrackerUserAfterExport(t *testing.T) {
+	t.Parallel()
+
+	c := newRepo(t, "alice", "")
+	ctx := t.Context()
+	if _, err := Create(ctx, c, NewIssue{Title: "Mine", BranchType: "fix", Assign: true}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	m := &Mirror{Tracker: namedOnceAssigned{&fake.Tracker{}}, Type: "fake", Project: "zf"}
+	mustReconcile(t, m, c)
+
+	t.Run("the reconcile that assigns the user's first issue keeps their name", func(t *testing.T) {
+		if me, err := c.TrackerUser(ctx); err != nil || me != "Martin Alice" {
 			t.Errorf("TrackerUser = %q, %v", me, err)
 		}
 	})
