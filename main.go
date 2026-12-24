@@ -1,7 +1,7 @@
 package main
 
 import (
-	"log/slog"
+	"fmt"
 	"os"
 
 	"github.com/piprim/git-zf/cmd"
@@ -17,7 +17,7 @@ func main() {
 		fatalError(err)
 	}
 
-	err = rootCmd.Execute()
+	err = cmd.Execute(rootCmd)
 	if err != nil {
 		fatalError(err)
 	}
@@ -25,8 +25,7 @@ func main() {
 
 func fatalError(err error) {
 	tui.CloseScreen() // os.Exit runs no defer
-	h := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})
-	slog.New(h).Error(err.Error())
+	fmt.Fprintln(os.Stderr, "error:", err)
 
 	//nolint:revive // It's call by main only.
 	os.Exit(1)
