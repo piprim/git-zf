@@ -854,3 +854,62 @@ func TestList_ARefThatIsNotARootIsNotDecoded(t *testing.T) {
 		}
 	})
 }
+
+// A chain a plain `git fetch` brought (the refspec `git zf init` configures)
+// is loaded by a fetch that fails: the tracking refs are all the offline
+// clone has.
+func TestFetch_ReconcilesWhenTheRemoteIsUnreachable(t *testing.T) {
+	t.Parallel()
+
+	origin := newOrigin(t)
+	alice := newRepo(t, "alice", origin)
+	bob := newRepo(t, "bob", origin)
+	ctx := t.Context()
+
+	rec, err := Create(ctx, alice, NewIssue{Title: "Shared", BranchType: "feat"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	intruder, err := Create(ctx, alice, NewIssue{Title: "Intruder", BranchType: "feat"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := PushAll(ctx, alice, []string{rec.ID, intruder.ID}); err != nil {
+		t.Fatalf("PushAll: %v", err)
+	}
+	// A foreign chain under the intruder's ID: the reconcile reports it.
+	runGit(t, origin, "update-ref", "refs/zf/issues/"+intruder.ID, rec.ID)
+
+	runGit(t, bob.WorkingTreeRoot(), "fetch", "-q", "origin",
+		"+refs/zf/issues/*:refs/remotes/origin/zf/issues/*")
+	if err := os.Rename(origin, origin+".off"); err != nil {
+		t.Fatalf("rename origin: %v", err)
+	}
+
+	_, err = FetchQuiet(ctx, bob)
+
+	t.Run("the fetch failure is reported", func(t *testing.T) {
+		if err == nil {
+			t.Fatal("Fetch succeeded with the remote gone")
+		}
+	})
+
+	t.Run("a foreign chain does not make the failure read as a fetch that went through", func(t *testing.T) {
+		if errors.Is(err, git.ErrForeignChain) {
+			t.Errorf("err = %v, want the fetch failure alone", err)
+		}
+	})
+
+	t.Run("the issue known through the tracking ref is still reconciled", func(t *testing.T) {
+		got, lErr := Load(ctx, bob, rec.ID)
+		if lErr != nil || got.Title != "Shared" {
+			t.Errorf("Load = %+v, %v", got, lErr)
+		}
+	})
+
+	t.Run("sync still stops on the fetch failure", func(t *testing.T) {
+		if _, sErr := Sync(ctx, bob); sErr == nil || errors.Is(sErr, git.ErrForeignChain) {
+			t.Errorf("Sync = %v, want the fetch failure", sErr)
+		}
+	})
+}

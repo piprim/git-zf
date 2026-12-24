@@ -248,6 +248,12 @@ func Resolve(ctx context.Context, c *git.Client, query string) (Record, error) {
 // Fetch fetches the remote's issue refs and reconciles the local ones with
 // them, merging diverged chains. Returns the number of merges. No-op without
 // a remote.
+//
+// A failed fetch still reconciles, as the branches and reviews do
+// (git.FetchChains): the tracking refs may hold an issue that a plain `git
+// fetch` brought. The fetch error is returned after, without the
+// git.ErrForeignChain of that reconcile: the callers read that one as a fetch
+// that went through, and `issue sync` names the chain once the remote answers.
 func Fetch(ctx context.Context, c *git.Client) (merged int, err error) { return fetch(ctx, c, false) }
 
 // FetchQuiet is Fetch printing nothing, git's error block included: the
@@ -255,21 +261,25 @@ func Fetch(ctx context.Context, c *git.Client) (merged int, err error) { return 
 func FetchQuiet(ctx context.Context, c *git.Client) (merged int, err error) { return fetch(ctx, c, true) }
 
 func fetch(ctx context.Context, c *git.Client, silent bool) (merged int, err error) {
-	if err := c.FetchChainRefs(ctx, git.IssueRefs, silent); err != nil {
-		return 0, fmt.Errorf("fetch issues: %w", err)
-	}
-
 	payload, err := marshalOp(ctx, c, &Op{Type: OpMerge})
 	if err != nil {
 		return 0, err
 	}
 
-	merged, err = c.ReconcileChainRefs(ctx, git.IssueRefs, payload)
-	if err != nil {
-		return merged, fmt.Errorf("reconcile issues: %w", err)
+	fetchErr := c.FetchChainRefs(ctx, git.IssueRefs, silent)
+	if fetchErr != nil {
+		fetchErr = fmt.Errorf("fetch issues: %w", fetchErr)
 	}
 
-	return merged, nil
+	merged, err = c.ReconcileChainRefs(ctx, git.IssueRefs, payload)
+	if fetchErr != nil && errors.Is(err, git.ErrForeignChain) {
+		err = nil
+	}
+	if err != nil {
+		err = fmt.Errorf("reconcile issues: %w", err)
+	}
+
+	return merged, errors.Join(fetchErr, err)
 }
 
 // Push pushes issue id. See PushAll.
