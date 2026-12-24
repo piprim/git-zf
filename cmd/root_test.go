@@ -46,7 +46,7 @@ func TestGetRootCmd_menu(t *testing.T) {
 	})
 
 	t.Run("menu offers the workflow commands in order", func(t *testing.T) {
-		want := []string{"commit", "issue", "branch", "review", "log"}
+		want := []string{"commit", "push", "issue", "branch", "review", "log"}
 
 		var got []string
 		for _, sub := range menuSubs(root) {
@@ -81,6 +81,18 @@ func TestGetRootCmd_menu(t *testing.T) {
 		}
 	})
 
+	t.Run("push has the key p", func(t *testing.T) {
+		if homeKeys["push"] != "p" {
+			t.Errorf("key %q", homeKeys["push"])
+		}
+	})
+
+	t.Run("the root help lists the key of push", func(t *testing.T) {
+		if !strings.Contains(root.Long, "c commit, p push, i issue") {
+			t.Error("the Long of the root does not list p push")
+		}
+	})
+
 	t.Run("setup commands stay out of the menu", func(t *testing.T) {
 		menu := menuSubs(root)
 		for _, name := range []string{"install", "uninstall", "init", "config", "completion", "version"} {
@@ -94,7 +106,7 @@ func TestGetRootCmd_menu(t *testing.T) {
 // binaryName matches a command written as the binary is called, not as users
 // type it: "git-zf issue start" instead of "git zf issue start". The project
 // name on its own ("the git-zf TUI") is fine.
-var binaryName = regexp.MustCompile(`\bgit-zf (commit|issue|branch|review|log|init|install|uninstall|config|completion|version)\b`)
+var binaryName = regexp.MustCompile(`\bgit-zf (commit|push|issue|branch|review|log|init|install|uninstall|config|completion|version)\b`)
 
 func TestGetRootCmd_help(t *testing.T) {
 	root, err := GetRootCmd()

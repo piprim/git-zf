@@ -1,11 +1,14 @@
 package git
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPushDryRun(t *testing.T) {
@@ -187,4 +190,38 @@ func mustGit(t *testing.T, dir string, args ...string) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
+}
+
+func TestPushDryRun_Cancelled(t *testing.T) {
+	t.Parallel()
+
+	t.Run("cancelled before git starts", func(t *testing.T) {
+		t.Parallel()
+		c, _, _ := newDiskRepoWithOrigin(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		_, ok, err := c.PushDryRun(ctx, "main")
+		if !errors.Is(err, context.Canceled) || ok {
+			t.Fatalf("got ok=%v err=%v, want false and context.Canceled", ok, err)
+		}
+	})
+
+	t.Run("cancelled while git runs", func(t *testing.T) {
+		t.Parallel()
+		c, cloneDir, _ := newDiskRepoWithOrigin(t)
+		// The kill reaches git alone: sleep keeps git's stderr open.
+		mustGit(t, cloneDir, "config", "remote.origin.receivepack", "sh -c 'exec sleep 10'")
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(200*time.Millisecond, cancel)
+
+		start := time.Now()
+		_, ok, err := c.PushDryRun(ctx, "main")
+		if !errors.Is(err, context.Canceled) || ok {
+			t.Errorf("got ok=%v err=%v, want false and context.Canceled", ok, err)
+		}
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("returned after %v, want under 5s", took)
+		}
+	})
 }

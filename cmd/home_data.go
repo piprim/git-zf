@@ -17,7 +17,9 @@ import (
 
 // homeKeys maps a rootMenu command to its key on the home screen. s, r and q
 // are the screen's own.
-var homeKeys = map[string]string{"commit": "c", "issue": "i", "branch": "b", "review": "v", "log": "l"}
+var homeKeys = map[string]string{
+	"commit": "c", "push": "p", "issue": "i", "branch": "b", "review": "v", "log": "l",
+}
 
 // shortHash is the length a detached HEAD is shown at.
 const shortHash = 7
@@ -50,6 +52,9 @@ func gatherHome(ctx context.Context, c *git.Client, prog string) (data tui.HomeD
 		data.Entries = entries
 		data.Branch, data.Upstream = bs.Head, bs.Upstream
 		data.HasAB, data.Ahead, data.Behind = bs.HasAB, bs.Ahead, bs.Behind
+		if bs.HasAB && bs.Ahead > 0 {
+			hints["push"] = plural(bs.Ahead, "commit") + " to push"
+		}
 		if bs.Head == "" && len(bs.OID) >= shortHash {
 			data.Branch = "detached at " + bs.OID[:shortHash]
 		}

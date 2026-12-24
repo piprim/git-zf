@@ -14,6 +14,7 @@ import (
 	"github.com/piprim/git-zf/cmd/install"
 	"github.com/piprim/git-zf/cmd/issue"
 	logcmd "github.com/piprim/git-zf/cmd/log"
+	"github.com/piprim/git-zf/cmd/push"
 	"github.com/piprim/git-zf/cmd/review"
 	"github.com/piprim/git-zf/cmd/uninstall"
 	"github.com/piprim/git-zf/cmd/version"
@@ -40,7 +41,7 @@ var (
 	// needs a key in homeKeys. Setup commands
 	// (install, uninstall, init, config, completion, version) are deliberately
 	// absent: they are one-shot and stay CLI-only, listed by --help.
-	rootMenu = []string{"commit", "issue", "branch", "review", "log"}
+	rootMenu = []string{"commit", "push", "issue", "branch", "review", "log"}
 
 	// lendBranchActions is branchActions; a test replaces it to see the
 	// root lend them.
@@ -71,8 +72,8 @@ Without a subcommand, git zf opens a home screen. Its header says where you
 are: the current branch and its issue, the files staged, modified and
 untracked, the commits ahead of and behind the upstream, the state of the
 review. Under it are the workflow commands, each with a key and what waits
-there: c commit, i issue, b branch, v review, l log. A key runs its command
-with its interactive defaults, enter runs the one under the cursor. s shows
+there: c commit, p push, i issue, b branch, v review, l log. A key runs its
+command with its interactive defaults, enter runs the one under the cursor. s shows
 the working tree as git status does, r fetches the remote and reads
 everything again, q quits. Esc does nothing on the home screen.
 
@@ -118,6 +119,7 @@ not on the home screen.`,
 	rv := review.New(appConfig)
 	it := init_cmd.New()
 	lg := logcmd.New(appConfig)
+	ps := push.New(appConfig)
 
 	// track is the review group's command, offered under issue and branch too.
 	issueCmd, branchCmd := ir.GetRootCmd(), br.GetRootCmd()
@@ -127,6 +129,7 @@ not on the home screen.`,
 	rootCmd.AddCommand(
 		completion.Cmd(),
 		co.GetRootCmd(),
+		ps.GetRootCmd(),
 		issueCmd,
 		branchCmd,
 		vs.GetRootCmd(),

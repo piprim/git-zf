@@ -20,8 +20,8 @@ Without a subcommand, git zf opens a home screen. Its header says where you
 are: the current branch and its issue, the files staged, modified and
 untracked, the commits ahead of and behind the upstream, the state of the
 review. Under it are the workflow commands, each with a key and what waits
-there: c commit, i issue, b branch, v review, l log. A key runs its command
-with its interactive defaults, enter runs the one under the cursor. s shows
+there: c commit, p push, i issue, b branch, v review, l log. A key runs its
+command with its interactive defaults, enter runs the one under the cursor. s shows
 the working tree as git status does, r fetches the remote and reads
 everything again, q quits. Esc does nothing on the home screen.
 
@@ -63,6 +63,7 @@ git zf [flags]
 * [git zf install](git_zf_install.md)	 - Install this tool to git-core as zf
 * [git zf issue](git_zf_issue.md)	 - Manage issues
 * [git zf log](git_zf_log.md)	 - Browse the commit graph; enter shows a commit
+* [git zf push](git_zf_push.md)	 - Push the current branch: preview, confirm, version tag, pull request
 * [git zf review](git_zf_review.md)	 - Manage the code review lifecycle for an issue branch
 * [git zf uninstall](git_zf_uninstall.md)	 - uninstall zf from git-core
 * [git zf version](git_zf_version.md)	 - Print version information and quit

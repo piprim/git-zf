@@ -279,43 +279,15 @@ func (c Commit) proposeCommitPush(ctx context.Context, client *git.Client, in co
 		return nil //nolint:nilerr // detached/unknown HEAD → nothing to offer
 	}
 
-	parent, includeMerge := resolveCommitMergeParent(ctx, client, branchName, cfg.Branch.Base)
-
-	return pushflow.Propose(ctx, client, pushflow.Opts{
-		Branch:              branchName,
-		Skip:                skip,
-		AutoConfirm:         auto,
-		NonInteractive:      in.yes,
-		IncludeMergePreview: includeMerge,
-		Parent:              parent,
-		PullRequest: pullRequestOffer(client, cfg, branchName,
-			issueflow.HuhPullRequestConfirm()),
-		Tag: pushflow.NewTagOffer(client, c.tagForms, false),
-	}, c.pushConfirm)
-}
-
-// resolveCommitMergeParent returns the parent integration branch for the
-// merge-vs-parent preview (as a ref IsAncestor/MergeDryRun can use), and whether
-// to show the preview at all. include is false when the current branch is not a
-// git-zf issue branch, when no distinct parent/base resolves, or on any error —
-// in those cases commit shows the push preview only.
-func resolveCommitMergeParent(
-	ctx context.Context,
-	client *git.Client,
-	currentBranch, cfgBase string) (string, bool) {
-	parsed, err := branch.Parse(currentBranch)
-	if err != nil {
-		return "", false // not a git-zf issue branch
-	}
-
-	parentBranch, err := issueflow.ResolveParentBranch(ctx, client, parsed.IssueID(), cfgBase)
-	if err != nil || parentBranch == "" || parentBranch == currentBranch {
-		return "", false
-	}
-
-	// Resolve to a ref the read-only preview primitives can read: the local head,
-	// or <remote>/<parent> when the parent is remote-only.
-	return client.LocalOrRemoteRef(parentBranch), true
+	return issueflow.ProposePush(ctx, client, cfg, issueflow.PushStep{ //nolint:wrapcheck // the step words its errors
+		Branch:         branchName,
+		Skip:           skip,
+		AutoConfirm:    auto,
+		NonInteractive: in.yes,
+		Confirm:        c.pushConfirm,
+		TagForms:       c.tagForms,
+		PullRequest:    issueflow.HuhPullRequestConfirm(),
+	})
 }
 
 // issueHintFromClient detects whether the current branch is an issue branch

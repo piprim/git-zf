@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 // PushKind classifies what a dry-run push to the remote would do for a branch.
@@ -42,7 +43,8 @@ func fullRefspec(ref string) string { return ref + ":" + ref }
 // dry-run output cannot be parsed. A real dry-run command failure (e.g. remote
 // unreachable) returns a wrapped error with ok=false. Of these, only the
 // branch that is up to date has the kind PushUpToDate: the others are
-// PushUnknown.
+// PushUnknown. A dry run cut by its context returns the context's error, at
+// most a second after: a transport that outlives git is not waited for.
 func (c *Client) PushDryRun(ctx context.Context, branch string) (PushOutcome, bool, error) {
 	remote, err := c.Remote()
 	if err != nil {
@@ -54,12 +56,19 @@ func (c *Client) PushDryRun(ctx context.Context, branch string) (PushOutcome, bo
 
 	cmd := c.gitCmd(ctx, "push", "--porcelain", "--dry-run", remote, fullRefspec("refs/heads/"+branch))
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	// A transport git started (ssh, git-remote-https) can outlive a cancelled
+	// git and keep its output open: the wait must not last as long as it does.
+	cmd.WaitDelay = time.Second
 	out, runErr := cmd.CombinedOutput()
 
 	// Parse regardless of exit code: a rejected (non-fast-forward) push exits 1
 	// but still emits a porcelain status line we want to surface.
 	outcome, parsed := parsePushPorcelain(string(out))
 	if !parsed {
+		if ctx.Err() != nil {
+			// A git killed by the context ends with "signal: killed".
+			return PushOutcome{}, false, fmt.Errorf("push --dry-run %s: %w", branch, ctx.Err())
+		}
 		if runErr != nil {
 			return PushOutcome{}, false, fmt.Errorf("push --dry-run %s: %w (%s)", branch, runErr, strings.TrimSpace(string(out)))
 		}

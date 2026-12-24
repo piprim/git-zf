@@ -52,6 +52,12 @@ type Opts struct {
 	// Tag, when set, is offered before the push of the base branch. nil opens
 	// no form.
 	Tag *TagOffer
+
+	// Explicit says the push is the command itself (git zf push), not a step
+	// after another action: what Propose otherwise skips without a word (no
+	// remote, a dry run that fails or cannot be read, nothing to push, no one
+	// to confirm) is then an error, or a line for a branch that is up to date.
+	Explicit bool
 }
 
 // PullRequestOffer, set on Opts, offers a pull request once the branch is
@@ -64,6 +70,7 @@ type PullRequestOffer struct {
 
 // Propose runs the preview → confirm → push step. It returns nil on every skip
 // path (gated off, no remote, nothing to push, unreachable remote, declined).
+// With Opts.Explicit only "gated off" and "declined" are still silent.
 // A confirmed push that fails returns the wrapped git error; the caller's
 // already-completed action is not rolled back.
 func Propose(ctx context.Context, c Pusher, opts Opts, confirm ConfirmFunc) error {
@@ -71,23 +78,24 @@ func Propose(ctx context.Context, c Pusher, opts Opts, confirm ConfirmFunc) erro
 		return nil
 	}
 
-	remote, err := c.Remote()
+	remote, err := remoteFor(c, &opts)
 	if err != nil || remote == "" {
-		return nil
+		return err
 	}
 
 	stop := c.IO().Spin("Checking what a push of " + opts.Branch + " would send")
 	outcome, ok, err := c.PushDryRun(ctx, opts.Branch)
 	stop()
 	if err != nil {
+		if opts.Explicit {
+			// Not "the remote did not answer": git does not say which failure it was.
+			return fmt.Errorf("check the push: %w", err)
+		}
+
 		return nil // unreachable remote → skip silently
 	}
 	if !ok {
-		if outcome.Kind == git.PushUpToDate {
-			return proposeTagAlone(ctx, c, &opts, remote)
-		}
-
-		return nil
+		return nothingToPush(ctx, c, &opts, remote, outcome.Kind == git.PushUpToDate)
 	}
 
 	fmt.Fprintf(c.IO().Out, "Push %q to %s — %s\n", opts.Branch, remote, outcome.Summary)
@@ -137,6 +145,49 @@ func Propose(ctx context.Context, c Pusher, opts Opts, confirm ConfirmFunc) erro
 	}
 
 	return nil
+}
+
+// remoteFor returns the remote to push to, "" when the proposal ends here
+// without a word. An explicit push never does: no one to confirm, a remote
+// that cannot be chosen and no remote at all are its errors.
+func remoteFor(c Pusher, opts *Opts) (string, error) {
+	if opts.Explicit && opts.NonInteractive && !opts.AutoConfirm {
+		return "", errors.New("nothing is pushed without a confirm")
+	}
+
+	remote, err := c.Remote()
+	switch {
+	case !opts.Explicit:
+		if err != nil {
+			return "", nil //nolint:nilerr // after another action a push that cannot be offered is skipped
+		}
+
+		return remote, nil
+	case err != nil:
+		return "", err //nolint:wrapcheck // it names the setting to change, as it is
+	case remote == "":
+		return "", errors.New("no remote to push to")
+	default:
+		return remote, nil
+	}
+}
+
+// nothingToPush ends a proposal whose dry run previews no push: the branch is
+// up to date, or the dry run could not be read.
+func nothingToPush(ctx context.Context, c Pusher, opts *Opts, remote string, upToDate bool) error {
+	switch {
+	case upToDate && opts.Explicit:
+		// Before the tag question: its list then opens with its reason on screen.
+		fmt.Fprintf(c.IO().Out, "%q is up to date with %s.\n", opts.Branch, remote)
+
+		return proposeTagAlone(ctx, c, opts, remote)
+	case upToDate:
+		return proposeTagAlone(ctx, c, opts, remote)
+	case opts.Explicit:
+		return fmt.Errorf("could not read what a push of %q would send", opts.Branch)
+	default:
+		return nil
+	}
 }
 
 // proposeTagAlone offers a tag when the branch has nothing left to push: the

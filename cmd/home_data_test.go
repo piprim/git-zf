@@ -463,3 +463,49 @@ func TestBranchIssue(t *testing.T) {
 		}
 	})
 }
+
+func TestGatherHome_PushHint(t *testing.T) {
+	t.Parallel()
+
+	// tracked is a rig whose main follows origin/main, level with it.
+	tracked := func(t *testing.T) *homeRig {
+		t.Helper()
+		r := newHomeRig(t, newHomeOrigin(t))
+		gitIn(t, r.dir, "push", "-q", "-u", "origin", "main")
+
+		return r
+	}
+
+	t.Run("commits ahead of the upstream wait behind push", func(t *testing.T) {
+		t.Parallel()
+		r := tracked(t)
+		gitIn(t, r.dir, "commit", "-q", "--allow-empty", "-m", "feat: one")
+		gitIn(t, r.dir, "commit", "-q", "--allow-empty", "-m", "feat: two")
+		if _, hints := r.gather(); hints["push"] != "2 commits to push" {
+			t.Errorf("push hint = %q", hints["push"])
+		}
+	})
+
+	t.Run("one commit is singular", func(t *testing.T) {
+		t.Parallel()
+		r := tracked(t)
+		gitIn(t, r.dir, "commit", "-q", "--allow-empty", "-m", "feat: one")
+		if _, hints := r.gather(); hints["push"] != "1 commit to push" {
+			t.Errorf("push hint = %q", hints["push"])
+		}
+	})
+
+	t.Run("level with the upstream: no hint", func(t *testing.T) {
+		t.Parallel()
+		if _, hints := tracked(t).gather(); hints["push"] != "" {
+			t.Errorf("push hint = %q", hints["push"])
+		}
+	})
+
+	t.Run("no upstream: no hint", func(t *testing.T) {
+		t.Parallel()
+		if _, hints := newHomeRig(t, "").gather(); hints["push"] != "" {
+			t.Errorf("push hint = %q", hints["push"])
+		}
+	})
+}

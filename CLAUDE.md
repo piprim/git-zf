@@ -601,7 +601,7 @@ suite green — it is the regression net for the extraction.
 
 On GitHub and Forgejo the tracker is also the forge: `tracker.PullRequests`
 (`tracker/tracker.go`, discovered with `tracker.PullRequestsOf`) finds, opens
-and merges a pull request. `git zf commit` offers one after a push of a
+and merges a pull request. `git zf commit` and `git zf push` offer one after a push of a
 feature branch (one yes/no question, `pushflow.PullRequestOffer`), `git zf
 branch pr [branch]` opens one with an editable form (`cmd/branch/pr.go`;
 `issueflow.OpenPullRequest` is the shared step, with `PullRequestDraftFor`
@@ -617,7 +617,7 @@ it in `struct{ tracker.Tracker }{fake}` for a tracker without the capability.
     mise exec -- go test ./cmd/pushflow/... -run "PullRequest" -v
     mise exec -- go test ./cmd/branch/... -run "^TestRunPr_|^TestPrCmd|^TestRunMerge_PullRequest" -v
     mise exec -- go test ./cmd/issueflow/... -run "TestOpenPullRequest|TestPullRequestDraftFor" -v
-    mise exec -- go test ./cmd/commit/... -run "TestPullRequestOffer|TestForgeOf" -v
+    mise exec -- go test ./cmd/issueflow/... -run "TestPullRequestOffer|TestForgeOf" -v
     mise exec -- go test ./cmd/mergeflow/... -run "TestRun_Forge|TestMethodOf" -v
     mise exec -- go test ./cmd/issueflow/... -run "TestCheckPushed|TestForgePullRequest" -v
     mise exec -- go test ./cmd/issue/... -run "^TestClose_PullRequest" -v
@@ -670,6 +670,47 @@ the URL of a forge.
     mise exec -- go test ./tui/... -run "TestTagSelect|TestTagName" -v
     mise exec -- go test ./cmd/pushflow/... -run "TestNewTagOffer|TestPropose_Tag" -v
     mise exec -- go test ./cmd/commit/... ./cmd/branch/... ./cmd/issue/... -run "VersionTag" -v
+
+### Testing `git zf push`
+
+`git zf push` (`cmd/push`) runs the push proposal of the current branch on its
+own: what `commit` offers after a commit, for a commit made with plain `git
+commit`. Both call `issueflow.ProposePush` (`cmd/issueflow/push.go`), which
+builds the `pushflow.Opts`: the merge-into-parent line of a git-zf issue branch
+(`mergeParent`), the tag offer, the pull request offer (`pullRequestOffer`,
+`forgeOf`). The three questions are fields of `issueflow.PushStep`.
+
+`pushflow.Opts.Explicit` is what the command sets and `commit` does not: the
+skips `Propose` makes without a word after another action become an error (a
+failing `Remote()` as it is, no remote, a dry run that fails or cannot be
+read, no one to confirm) or a line (`"<branch>" is up to date with <remote>.`,
+printed before the tag question). A failed dry run is reported with git's
+words, never as "the remote did not answer": git does not say which failure it
+was. `git.PushDryRun` wraps `ctx.Err()` when its context is done and has a
+`WaitDelay`: a transport that outlives a killed git must not hold the wait.
+
+The command checks, in this order and before the remote is asked: no argument
+(`cobra.NoArgs`), a terminal on stdin or `--yes` (`Push.isTTY`, checked before
+the repository is opened), a branch (`HeadBranch`), a commit on it
+(`BranchExists`: an unborn branch has a name). `--yes` sets `AutoConfirm` and
+`NonInteractive`: no confirm, no tag question, no pull request. `[push]
+propose` does not apply. Its tag offer is `Alone`: a base branch pushed
+already still gets the question. Its forms are `pushflow.NewEscConfirm` and
+`NewEscTagForms`, built with `tui.Form`: Esc leaves with nothing pushed (on
+the pull request question, asked after the push, it only declines), where the forms of
+`commit`, `issue close` and `branch merge` (`NewHuhConfirm`, `NewHuhTagForms`)
+keep "Esc does nothing", their action being done already.
+
+The forge is built by `tracker.New` at each offer, a fresh fake no test holds:
+these tests assert a pull request on the output (`Opened pull request #`) and
+on the count of the form, never on `RecordedPullRequests`. The tests of
+`cmd/push` `t.Chdir`: not parallel.
+
+    mise exec -- go test ./git/... -run "TestPushDryRun" -v
+    mise exec -- go test ./cmd/pushflow/... -run "TestPropose_Explicit|TestPropose_NotExplicit|TestNewEscForms" -v
+    mise exec -- go test ./cmd/issueflow/... -run "TestProposePush|TestMergeParent|TestPullRequestOffer|TestForgeOf" -v
+    mise exec -- go test ./cmd/push/... -v
+    mise exec -- go test ./cmd/ -run "TestGatherHome_PushHint|^TestGetRootCmd_menu" -v
 
 ### Testing the sticky issue of `commit`
 
@@ -836,7 +877,7 @@ Main packages under `github.com/piprim/git-zf`:
 
 - **`cmd/`** — the Cobra CLI, under four rules:
   - Package `cmd` is the composition root: the only one that knows every command group. It builds them, lends one group what it opens in another (`branchActions`), and runs the home screen.
-  - A command package (`cmd/branch`, `cmd/commit`, `cmd/issue`, `cmd/log`, `cmd/review`, the setup ones) holds its group's commands and screens. It imports flow packages and `cmd/cmdutil`, never another command package.
+  - A command package (`cmd/branch`, `cmd/commit`, `cmd/issue`, `cmd/log`, `cmd/push`, `cmd/review`, the setup ones) holds its group's commands and screens. It imports flow packages and `cmd/cmdutil`, never another command package.
   - A flow package (`cmd/issueflow`, `cmd/mergeflow`, `cmd/pushflow`) holds behaviour more than one group uses. It imports no command package, not `cmd/cmdutil`, and neither Cobra nor pflag.
   - A `*cobra.Command` never leaves its package, and a flag is bound where it is defined.
 

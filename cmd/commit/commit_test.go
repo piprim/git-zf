@@ -148,3 +148,11 @@ func TestIssueHintFromClient_MirroredRepoIssue(t *testing.T) {
 		}
 	})
 }
+
+func mustRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
