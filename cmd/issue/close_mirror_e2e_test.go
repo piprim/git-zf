@@ -189,6 +189,8 @@ func TestClose_Mirror_RepoBornClosesTheTrackerIssue(t *testing.T) {
 		Confirm:      true,
 		Message:      []byte("feat(thing): close ABC-1\n"),
 		DeleteBranch: true,
+		// An answer the picker must never be asked for.
+		TrackerStatus: "In Progress",
 	}
 	runErr := runClose(ctx, rig.deps(), prompter)
 	got, _ := issuepkg.Load(ctx, rig.client, rec.ID)
@@ -208,8 +210,8 @@ func TestClose_Mirror_RepoBornClosesTheTrackerIssue(t *testing.T) {
 			t.Errorf("tracker writes = %+v", rig.tracker.RecordedOpens)
 		}
 	})
-	t.Run("the status picker ran and its empty answer set nothing", func(t *testing.T) {
-		if prompter.TrackerStatusCalls != 1 || len(rig.tracker.RecordedUpdates) != 0 {
+	t.Run("the status picker is not asked and no status is set", func(t *testing.T) {
+		if prompter.TrackerStatusCalls != 0 || len(rig.tracker.RecordedUpdates) != 0 {
 			t.Errorf("picker calls = %d, updates = %+v", prompter.TrackerStatusCalls, rig.tracker.RecordedUpdates)
 		}
 	})

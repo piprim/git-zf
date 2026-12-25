@@ -786,8 +786,17 @@ func updateClosedStatus(ctx context.Context, deps closeDeps, picked *branch.Row,
 		closeRepoIssue(ctx, deps.client, existing, nil)
 	}
 
-	// A tracker-born issue gets the status the operator picks.
-	if tracked {
+	// A tracker-typed branch follows the tracker: the operator picks the
+	// status of its issue. It may carry no issue ID (started from the live
+	// "assigned to me" listing) or the ID of a record born from the tracker.
+	// A repo-born record can carry the tracker type too (its issue was
+	// exported), hence the lookup: with the mirror it is closed below and the
+	// reconcile closes the tracker issue, whatever status was picked, and the
+	// branch slug need not be the tracker's number. It gets no picker.
+	follows := tracked &&
+		(mirror == nil || existing.IssueID == "" || trackerBornRecord(ctx, deps.client, existing))
+
+	if follows {
 		// The spinner leaves the terminal to the picker.
 		pick := func(ctx context.Context, issueID, trackerType string, statuses []string) (string, error) {
 			stop()
@@ -807,13 +816,10 @@ func updateClosedStatus(ctx context.Context, deps closeDeps, picked *branch.Row,
 		return
 	}
 
-	// A tracker-typed branch may carry no issue ID (started from the live
-	// "assigned to me" listing). Its record, imported by the mirror, follows the
-	// tracker through the reconcile, as does a record born from the tracker: it
-	// is never closed directly, so that a status that leaves the issue open
-	// (Redmine's "Resolved") is not overridden. A repo-born record can carry
-	// the tracker type too (its issue was exported), hence the lookup.
-	if tracked && (existing.IssueID == "" || trackerBornRecord(ctx, deps.client, existing)) {
+	// The record of a branch that follows the tracker is brought to it by the
+	// reconcile: it is never closed directly, so that a status that leaves the
+	// issue open (Redmine's "Resolved") is not overridden.
+	if follows {
 		issueflow.ReconcileIssues(ctx, deps.client, mirror)
 
 		return
