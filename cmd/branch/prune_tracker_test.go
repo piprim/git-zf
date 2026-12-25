@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/piprim/git-zf/branch"
@@ -156,6 +157,7 @@ type trackingFakePruner struct {
 	safeCalls  []string
 	forceCalls []string
 	safeRefuse map[string]bool // names that should return git.ErrBranchNotMerged
+	forceFail  map[string]bool // names whose force-delete fails
 }
 
 func (t *trackingFakePruner) SafeDeleteBranch(n string) error {
@@ -169,6 +171,9 @@ func (t *trackingFakePruner) SafeDeleteBranch(n string) error {
 
 func (t *trackingFakePruner) ForceDeleteBranch(n string) error {
 	t.forceCalls = append(t.forceCalls, n)
+	if t.forceFail[n] {
+		return errors.New("checked out in a worktree")
+	}
 
 	return nil
 }
@@ -248,6 +253,38 @@ func TestRunExecuteTracker(t *testing.T) {
 		}
 		if flip.flipped["ABC-42@feat@x"] != branch.StatusClosed {
 			t.Fatalf("flipped[ABC-42] = %q, want %q", flip.flipped["ABC-42@feat@x"], branch.StatusClosed)
+		}
+	})
+
+	t.Run("force-delete failure: warn, keep the record, go on to the next", func(t *testing.T) {
+		pr := &trackingFakePruner{forceFail: map[string]bool{"ABC-42@feat@x": true}}
+		flip := &statusFlipRecorder{}
+		cands := []trackerCandidate{
+			{BranchName: "ABC-42@feat@x", IssueID: "ABC-42", Tracked: &branch.Row{BranchName: "ABC-42@feat@x"}},
+			{BranchName: "ABC-43@feat@y", IssueID: "ABC-43", Tracked: &branch.Row{BranchName: "ABC-43@feat@y"}},
+		}
+		decisions := map[string]string{"ABC-42@feat@x": "force", "ABC-43@feat@y": "force"}
+
+		var out strings.Builder
+		warnings, err := runExecuteTracker(context.Background(), &out, pr, flip.updateBranchStatus, cands, decisions)
+		if err != nil {
+			t.Fatalf("err: %v", err)
+		}
+		if len(pr.forceCalls) != 2 {
+			t.Fatalf("forceCalls = %v, want both candidates", pr.forceCalls)
+		}
+		if _, ok := flip.flipped["ABC-42@feat@x"]; ok {
+			t.Fatal("should NOT have flipped the record of the branch that was not deleted")
+		}
+		if flip.flipped["ABC-43@feat@y"] != branch.StatusClosed {
+			t.Fatalf("flipped[ABC-43] = %q, want %q", flip.flipped["ABC-43@feat@y"], branch.StatusClosed)
+		}
+		if len(warnings) != 1 || !strings.Contains(warnings[0], "ABC-42@feat@x") ||
+			!strings.Contains(warnings[0], "checked out in a worktree") {
+			t.Fatalf("warnings = %v, want one naming the branch and git's reason", warnings)
+		}
+		if !strings.Contains(out.String(), "1 forced, 0 skipped, 1 kept") {
+			t.Fatalf("summary = %q, want 1 forced and 1 kept", out.String())
 		}
 	})
 

@@ -120,8 +120,10 @@ type updateStatusFn func(ctx context.Context, name, status string) error
 // ref action requested by decisions[name], and records the branch as closed
 // when it is tracked and the ref action succeeded (or was skipped).
 //
-// Returns warnings accumulated during execution (safe-delete refusals). A
-// returned error means a fatal failure (e.g. force-delete failed against git).
+// Returns warnings accumulated during execution: a delete git refused or
+// failed, safe or forced, keeps the branch and its record, and the next
+// candidate is still handled. A returned error means a fatal failure (a record
+// that could not be written).
 //
 // w receives inline warnings + the final summary line.
 func runExecuteTracker(
@@ -160,9 +162,14 @@ func runExecuteTracker(
 			}
 		case "force":
 			if err := pr.ForceDeleteBranch(c.BranchName); err != nil {
-				return warnings, fmt.Errorf("force-delete %s: %w", c.BranchName, err)
+				line := fmt.Sprintf("WARN: kept %s — force-delete failed: %v", c.BranchName, err)
+				warnings = append(warnings, line)
+				fmt.Fprintln(w, line)
+				nKept++
+				record = false
+			} else {
+				nForce++
 			}
-			nForce++
 		case "skip":
 			nSkip++
 		default:
@@ -178,7 +185,7 @@ func runExecuteTracker(
 		}
 	}
 
-	fmt.Fprintf(w, "Tracker-pruned: %d safe, %d forced, %d skipped, %d kept (refused).\n",
+	fmt.Fprintf(w, "Tracker-pruned: %d safe, %d forced, %d skipped, %d kept (not deleted).\n",
 		nSafe, nForce, nSkip, nKept)
 
 	return warnings, nil
