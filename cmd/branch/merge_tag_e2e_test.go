@@ -142,7 +142,7 @@ func TestRunMerge_VersionTag(t *testing.T) {
 		b := New(r.cfg, Actions{})
 		b.mergePrompter = func(*git.Client, *config.AppConfig) MergePrompter { return squashFeatX() }
 
-		err := b.tableDepsFor(b.GetRootCmd(), r.client, "origin").merge(t.Context(), SourceBranch{Name: "feat-x"})
+		err := b.tableDepsFor(b.GetRootCmd(), r.client, "origin").merge(t.Context(), SourceBranch{Name: "feat-x"}, nil)
 		if err != nil {
 			t.Fatalf("merge: %v", err)
 		}

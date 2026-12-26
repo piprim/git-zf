@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/charmbracelet/huh"
 	"github.com/piprim/git-zf/cmd/mergeflow"
 	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/git"
@@ -24,7 +23,12 @@ type SourceBranch struct {
 // implementation for the E2E tests.
 type MergePrompter interface {
 	mergeflow.Prompter // PickStrategy, ConfirmMerge, ComposeMessage
-	PickSource(ctx context.Context, sources []SourceBranch) (SourceBranch, error)
+	// PickSource asks the branch to merge; the cursor starts on cursor, the
+	// name of one of sources.
+	PickSource(ctx context.Context, sources []SourceBranch, cursor string) (SourceBranch, error)
+	// PickTarget asks the branch source is merged into; the cursor starts on
+	// cursor, one of targets. huh.ErrUserAborted on esc.
+	PickTarget(ctx context.Context, source string, targets []string, cursor string) (string, error)
 	// ConfirmRemoveWorktree runs after a successful merge, only when the
 	// source was checked out in a linked worktree.
 	ConfirmRemoveWorktree(ctx context.Context, path string) (remove bool, err error)
@@ -44,28 +48,42 @@ func newHuhMergePrompter(c *git.Client, cfg *config.AppConfig) *huhMergePrompter
 	return &huhMergePrompter{mergeflow.HuhPrompter{Client: c, Cfg: cfg}}
 }
 
-func (p *huhMergePrompter) PickSource(ctx context.Context, sources []SourceBranch) (SourceBranch, error) {
-	opts := make([]huh.Option[string], 0, len(sources))
+func (*huhMergePrompter) PickSource(ctx context.Context, sources []SourceBranch, cursor string) (SourceBranch, error) {
+	opts := make([]tui.MenuOption, len(sources))
 	byName := make(map[string]SourceBranch, len(sources))
-	for _, s := range sources {
+	for i, s := range sources {
 		label := s.Name
 		if s.RemoteOnly {
 			label = s.Name + " (origin)"
 		}
-		opts = append(opts, huh.NewOption(label, s.Name))
+		opts[i] = tui.MenuOption{Label: label, Value: s.Name}
 		byName[s.Name] = s
 	}
 
-	var picked string
-	form := tui.Form(huh.NewGroup(
-		huh.NewSelect[string]().
-			Title("Branch to merge into current:").
-			Options(opts...).
-			Value(&picked),
-	))
-	if err := form.RunWithContext(ctx); err != nil {
+	picked := cursor
+	if err := tui.Form(tui.MenuSelect("Branch to merge:", opts, &picked)).RunWithContext(ctx); err != nil {
 		return SourceBranch{}, fmt.Errorf("source picker: %w", err)
 	}
 
 	return byName[picked], nil
+}
+
+func (*huhMergePrompter) PickTarget(ctx context.Context, source string, targets []string, cursor string) (string, error) {
+	return pickTargetForm(ctx, source, targets, cursor)
+}
+
+// pickTargetForm is the one target picker, of `branch merge` and of m on the
+// current row of the branch table. It returns huh's error as it is.
+func pickTargetForm(ctx context.Context, source string, targets []string, cursor string) (string, error) {
+	opts := make([]tui.MenuOption, len(targets))
+	for i, n := range targets {
+		opts[i] = tui.MenuOption{Label: n, Value: n}
+	}
+
+	picked := cursor
+	if err := tui.Form(tui.MenuSelect("Merge "+source+" into", opts, &picked)).RunWithContext(ctx); err != nil {
+		return "", err //nolint:wrapcheck // huh.ErrUserAborted must stay detectable
+	}
+
+	return picked, nil
 }

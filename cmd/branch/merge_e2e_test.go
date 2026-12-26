@@ -7,9 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/huh"
 	"github.com/piprim/git-zf/branch"
 	"github.com/piprim/git-zf/branch/branchtest"
 	"github.com/piprim/git-zf/cmd/pushflow"
@@ -614,15 +617,68 @@ func TestRunMerge_RemoteOnlySource_AbortRollsBackMaterialized(t *testing.T) {
 // fails and the branch materialized for it is removed, as on any abort. The
 // hook reports the first checkout of master (the fast-forward's) as failed.
 func TestRunMerge_RemoteOnlyRebase_FailedFastForwardRollsBackMaterialized(t *testing.T) {
+	// The rollback leaves the materialized branch for the target: it must
+	// not need a base branch that is a local one.
+	for _, base := range []string{"master", "gone"} {
+		t.Run("branch.base = "+base, func(t *testing.T) {
+			rig := newMergeRig(t)
+			rig.addOrigin(t)
+			rig.addOriginOnlyBranch(t, "spike", "master")
+			rig.cfg.Branch.Base = base
+			masterTip := rig.gitOut(t, "rev-parse", "master")
+			hooks := filepath.Join(rig.dir, ".git", "hooks")
+			if err := os.MkdirAll(hooks, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			body := "#!/bin/sh\n[ \"$(git symbolic-ref --short HEAD)\" != master ] || [ -e .git/ff-failed ] || " +
+				"{ touch .git/ff-failed; exit 1; }\n"
+			//nolint:gosec // a hook must be executable
+			if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(body), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			rig.git(t, "config", "--local", "core.hooksPath", ".git/hooks")
+			p := &scriptedMergePrompter{
+				Source:   SourceBranch{Name: "spike", RemoteOnly: true},
+				Strategy: commit.MergeStrategyRebase,
+				Confirm:  true,
+				Message:  []byte("feat: spike\n"),
+			}
+
+			err := runMerge(t.Context(), rig.deps(declinePush), p)
+
+			t.Run("the merge fails saying nothing was merged", func(t *testing.T) {
+				if err == nil || !strings.Contains(err.Error(), "nothing was merged") {
+					t.Fatalf("runMerge = %v", err)
+				}
+			})
+			t.Run("master untouched", func(t *testing.T) {
+				if got := rig.gitOut(t, "rev-parse", "master"); got != masterTip {
+					t.Fatalf("master = %s, want %s", got, masterTip)
+				}
+			})
+			t.Run("materialized branch removed", func(t *testing.T) {
+				if rig.branchExists(t, "spike") {
+					t.Fatal("materialized spike should have been removed")
+				}
+			})
+		})
+	}
+}
+
+// The rollback of a materialized source leaves HEAD on the target, also when
+// the base branch is another local branch.
+func TestRunMerge_RemoteOnlyRebase_RollbackLandsOnTarget(t *testing.T) {
 	rig := newMergeRig(t)
 	rig.addOrigin(t)
 	rig.addOriginOnlyBranch(t, "spike", "master")
-	masterTip := rig.gitOut(t, "rev-parse", "master")
+	rig.addLocalBranch(t, "epic")
+	rig.git(t, "push", "-q", "origin", "epic")
 	hooks := filepath.Join(rig.dir, ".git", "hooks")
 	if err := os.MkdirAll(hooks, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	body := "#!/bin/sh\n[ \"$(git symbolic-ref --short HEAD)\" != master ] || [ -e .git/ff-failed ] || " +
+	// The first checkout of epic, the fast-forward's, fails.
+	body := "#!/bin/sh\n[ \"$(git symbolic-ref --short HEAD)\" != epic ] || [ -e .git/ff-failed ] || " +
 		"{ touch .git/ff-failed; exit 1; }\n"
 	//nolint:gosec // a hook must be executable
 	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(body), 0o700); err != nil {
@@ -631,6 +687,7 @@ func TestRunMerge_RemoteOnlyRebase_FailedFastForwardRollsBackMaterialized(t *tes
 	rig.git(t, "config", "--local", "core.hooksPath", ".git/hooks")
 	p := &scriptedMergePrompter{
 		Source:   SourceBranch{Name: "spike", RemoteOnly: true},
+		Target:   "epic",
 		Strategy: commit.MergeStrategyRebase,
 		Confirm:  true,
 		Message:  []byte("feat: spike\n"),
@@ -643,14 +700,14 @@ func TestRunMerge_RemoteOnlyRebase_FailedFastForwardRollsBackMaterialized(t *tes
 			t.Fatalf("runMerge = %v", err)
 		}
 	})
-	t.Run("master untouched", func(t *testing.T) {
-		if got := rig.gitOut(t, "rev-parse", "master"); got != masterTip {
-			t.Fatalf("master = %s, want %s", got, masterTip)
-		}
-	})
 	t.Run("materialized branch removed", func(t *testing.T) {
 		if rig.branchExists(t, "spike") {
 			t.Fatal("materialized spike should have been removed")
+		}
+	})
+	t.Run("HEAD is on the target, not on the base branch", func(t *testing.T) {
+		if got := rig.head(t); got != "epic" {
+			t.Fatalf("HEAD on %q, want epic", got)
 		}
 	})
 }
@@ -969,6 +1026,11 @@ func TestRunMerge_PullRequest_BaseIsNotTheCurrentBranch(t *testing.T) {
 			t.Errorf("err %v, merges %+v", err, ft.RecordedMerges)
 		}
 	})
+	t.Run("the error names the target, which may not be the current branch", func(t *testing.T) {
+		if err == nil || !strings.Contains(err.Error(), `targets "develop", not "master"`) {
+			t.Errorf("err %v", err)
+		}
+	})
 }
 
 func TestRunMergeSource_SkipsThePicker(t *testing.T) {
@@ -984,6 +1046,9 @@ func TestRunMergeSource_SkipsThePicker(t *testing.T) {
 		if got := rig.headSubject(t, "master"); got != "chore: merge feature" || p.PickSourceCalls != 0 {
 			t.Errorf("master HEAD = %q, PickSource called %d times", got, p.PickSourceCalls)
 		}
+		if p.PickTargetCalls != 0 {
+			t.Errorf("PickTarget called %d times: no target picker without mergeDeps.pickTarget", p.PickTargetCalls)
+		}
 	})
 	t.Run("refuses an issue branch source", func(t *testing.T) {
 		rig := newMergeRig(t)
@@ -993,6 +1058,516 @@ func TestRunMergeSource_SkipsThePicker(t *testing.T) {
 		err := runMergeSource(t.Context(), rig.deps(declinePush), p, "master", SourceBranch{Name: "7@feat@x"})
 		if err != nil || !strings.Contains(rig.stdout.String(), "issue close") || rig.headSubject(t, "master") != "chore: init" {
 			t.Errorf("err = %v, stdout = %q, master = %q", err, rig.stdout.String(), rig.headSubject(t, "master"))
+		}
+	})
+}
+
+// head is the branch HEAD is on.
+func (r *mergeRig) head(t *testing.T) string {
+	t.Helper()
+
+	return r.gitOut(t, "symbolic-ref", "--short", "HEAD")
+}
+
+// commitAt commits a file of its own on the branch name, dated unix, and
+// returns to the branch it started on: the commits of one test share a
+// second, and the pickers order by committer date.
+func (r *mergeRig) commitAt(t *testing.T, name string, unix int64) {
+	t.Helper()
+
+	start := r.head(t)
+	r.git(t, "switch", "-q", name)
+	file := strings.NewReplacer("/", "-", "@", "-").Replace(name) + "-" + strconv.FormatInt(unix, 10) + ".txt"
+	mergeWrite(t, r.dir, file, name+"\n")
+	r.git(t, "add", file)
+	cmd := exec.CommandContext(t.Context(), "git", "commit", "-q", "-m", "chore: "+name)
+	cmd.Dir = r.dir
+	cmd.Env = append(cmd.Environ(), "GIT_COMMITTER_DATE=@"+strconv.FormatInt(unix, 10)+" +0000")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit on %s: %v\n%s", name, err, out)
+	}
+	r.git(t, "switch", "-q", start)
+}
+
+// branchAt creates the branch name at from, with one commit dated unix.
+func (r *mergeRig) branchAt(t *testing.T, name, from string, unix int64) {
+	t.Helper()
+
+	r.git(t, "branch", name, from)
+	r.commitAt(t, name, unix)
+}
+
+// originOnlyAt is branchAt for a branch left on the remote alone.
+func (r *mergeRig) originOnlyAt(t *testing.T, name string, unix int64) {
+	t.Helper()
+
+	r.branchAt(t, name, "master", unix)
+	r.git(t, "push", "-q", "origin", name)
+	r.git(t, "branch", "-D", name)
+}
+
+// squashOf is the usual script: source merged by a squash, confirmed.
+func squashOf(source SourceBranch) *scriptedMergePrompter {
+	return &scriptedMergePrompter{
+		Source: source, Strategy: commit.MergeStrategySquash, Confirm: true, Message: []byte("chore: merged\n"),
+	}
+}
+
+func TestRunMerge_SourceList(t *testing.T) {
+	rig := newMergeRig(t)
+	rig.commitAt(t, "master", 100)
+	rig.addOrigin(t)
+	rig.branchAt(t, "old", "master", 200)
+	rig.branchAt(t, "new", "master", 300)
+	// The remote's new is newer than the local one.
+	rig.commitAt(t, "new", 500)
+	rig.git(t, "push", "-q", "origin", "new")
+	rig.git(t, "branch", "-f", "new", "new~1")
+	rig.originOnlyAt(t, "r-old", 250)
+	rig.originOnlyAt(t, "r-new", 400)
+	rig.rebuildClient(t)
+	p := squashOf(SourceBranch{Name: "old"})
+
+	if err := runMerge(t.Context(), rig.deps(declinePush), p); err != nil {
+		t.Fatalf("runMerge: %v", err)
+	}
+
+	t.Run("locals newest first, then the remote-only ones", func(t *testing.T) {
+		want := []SourceBranch{
+			{Name: "new"}, {Name: "old"}, {Name: "master"},
+			{Name: "r-new", RemoteOnly: true}, {Name: "r-old", RemoteOnly: true},
+		}
+		if !slices.Equal(p.SourcesOffered, want) {
+			t.Fatalf("sources = %+v, want %+v", p.SourcesOffered, want)
+		}
+	})
+	t.Run("a remote branch with a local one is listed once, as local", func(t *testing.T) {
+		var found []SourceBranch
+		for _, s := range p.SourcesOffered {
+			if s.Name == "new" {
+				found = append(found, s)
+			}
+		}
+		if len(found) != 1 || found[0].RemoteOnly {
+			t.Fatalf("new is listed as %+v, want once and local", found)
+		}
+	})
+	t.Run("the cursor starts on the current branch", func(t *testing.T) {
+		if p.SourceCursor != "master" {
+			t.Fatalf("source cursor = %q, want master", p.SourceCursor)
+		}
+	})
+}
+
+func TestRunMerge_TargetList(t *testing.T) {
+	t.Run("another source: the source is left out, newest first, cursor on the current branch", func(t *testing.T) {
+		rig := newMergeRig(t)
+		rig.commitAt(t, "master", 100)
+		rig.branchAt(t, "old", "master", 200)
+		rig.branchAt(t, "new", "master", 300)
+		p := squashOf(SourceBranch{Name: "old"})
+
+		if err := runMerge(t.Context(), rig.deps(declinePush), p); err != nil {
+			t.Fatalf("runMerge: %v", err)
+		}
+
+		if want := []string{"new", "master"}; !slices.Equal(p.TargetsOffered, want) {
+			t.Errorf("targets = %v, want %v", p.TargetsOffered, want)
+		}
+		if p.TargetCursor != "master" {
+			t.Errorf("target cursor = %q, want master", p.TargetCursor)
+		}
+	})
+
+	t.Run("the current branch as the source: cursor on the closest branch", func(t *testing.T) {
+		rig := newMergeRig(t)
+		rig.commitAt(t, "master", 100)
+		rig.branchAt(t, "epic", "master", 200)
+		rig.commitAt(t, "epic", 300)
+		rig.branchAt(t, "feature", "epic", 400)
+		rig.branchAt(t, "side", "master", 500)
+		rig.git(t, "switch", "-q", "feature")
+		p := squashOf(SourceBranch{Name: "feature"})
+
+		if err := runMerge(t.Context(), rig.deps(declinePush), p); err != nil {
+			t.Fatalf("runMerge: %v", err)
+		}
+
+		if want := []string{"side", "epic", "master"}; !slices.Equal(p.TargetsOffered, want) {
+			t.Errorf("targets = %v, want %v (no feature)", p.TargetsOffered, want)
+		}
+		if p.TargetCursor != "epic" {
+			t.Errorf("target cursor = %q, want epic", p.TargetCursor)
+		}
+	})
+}
+
+func TestRunMerge_IntoAnotherTarget(t *testing.T) {
+	rig := newMergeRig(t)
+	rig.addLocalBranch(t, "feature")
+	rig.git(t, "switch", "-q", "feature")
+	p := squashOf(SourceBranch{Name: "feature"})
+	p.Target, p.DeleteSource = "master", true
+	var headAtConfirm, targetAtConfirm string
+	p.OnConfirm = func(_, target string) { headAtConfirm, targetAtConfirm = rig.head(t), target }
+
+	err := runMerge(t.Context(), rig.deps(declinePush), p)
+
+	t.Run("no error", func(t *testing.T) {
+		if err != nil {
+			t.Fatalf("runMerge: %v", err)
+		}
+	})
+	t.Run("HEAD had not moved when the merge was confirmed", func(t *testing.T) {
+		if headAtConfirm != "feature" || targetAtConfirm != "master" {
+			t.Fatalf("at the confirm: HEAD on %q, target %q; want feature, master", headAtConfirm, targetAtConfirm)
+		}
+	})
+	t.Run("the commit landed on master", func(t *testing.T) {
+		if got := rig.headSubject(t, "master"); got != "chore: merged" {
+			t.Fatalf("master HEAD = %q", got)
+		}
+	})
+	t.Run("the user is left on the target", func(t *testing.T) {
+		if got := rig.head(t); got != "master" {
+			t.Fatalf("HEAD on %q, want master", got)
+		}
+	})
+	t.Run("the closing line names the target", func(t *testing.T) {
+		if got := rig.stdout.String(); !strings.Contains(got, `merged into "master"`) {
+			t.Fatalf("stdout = %q", got)
+		}
+	})
+	t.Run("the source the user stood on is deleted", func(t *testing.T) {
+		if rig.branchExists(t, "feature") {
+			t.Fatal("feature still exists")
+		}
+	})
+}
+
+func TestRunMerge_SourceRefused_NoTargetAsked(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		source  string
+		seed    func(t *testing.T, rig *mergeRig)
+		wantErr error
+	}{
+		{
+			name: "a git-zf name", source: "7@feat@x",
+			seed: func(t *testing.T, rig *mergeRig) {
+				t.Helper()
+				rig.addLocalBranch(t, "7@feat@x")
+			},
+		},
+		{
+			name: "a free name tracked in progress", source: "login-work",
+			seed: func(t *testing.T, rig *mergeRig) {
+				t.Helper()
+				rig.addLocalBranch(t, "login-work")
+				branchtest.SeedAs(t, rig.client, "L1",
+					branch.Op{Branch: "login-work", BranchType: "feat"}, branch.StatusInProgress)
+			},
+		},
+		{
+			name: "a source behind its remote", source: "feature", wantErr: ErrRemoteMoved,
+			seed: func(t *testing.T, rig *mergeRig) {
+				t.Helper()
+				rig.addOrigin(t)
+				rig.addLocalBranch(t, "feature")
+				rig.commitAt(t, "feature", 500)
+				rig.git(t, "push", "-q", "origin", "feature")
+				rig.git(t, "branch", "-f", "feature", "feature~1")
+				rig.rebuildClient(t)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newMergeRig(t)
+			tc.seed(t, rig)
+			rig.git(t, "switch", "-q", "-c", "work")
+			master, work := rig.gitOut(t, "rev-parse", "master"), rig.gitOut(t, "rev-parse", "work")
+			p := squashOf(SourceBranch{Name: tc.source})
+
+			err := runMerge(t.Context(), rig.deps(declinePush), p)
+
+			t.Run("the refusal", func(t *testing.T) {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("runMerge = %v, want %v", err, tc.wantErr)
+				}
+			})
+			t.Run("no target was asked", func(t *testing.T) {
+				if p.PickTargetCalls != 0 {
+					t.Fatalf("PickTargetCalls = %d, want 0", p.PickTargetCalls)
+				}
+			})
+			t.Run("HEAD is still on the starting branch", func(t *testing.T) {
+				if got := rig.head(t); got != "work" {
+					t.Fatalf("HEAD on %q, want work", got)
+				}
+			})
+			t.Run("nothing was merged", func(t *testing.T) {
+				if got := rig.gitOut(t, "rev-parse", "master"); got != master {
+					t.Errorf("master moved: %s -> %s", master, got)
+				}
+				if got := rig.gitOut(t, "rev-parse", "work"); got != work {
+					t.Errorf("work moved: %s -> %s", work, got)
+				}
+			})
+		})
+	}
+}
+
+func TestRunMerge_StaysPut(t *testing.T) {
+	// Started on feature, which is merged into master.
+	newRig := func(t *testing.T) (*mergeRig, *scriptedMergePrompter, string) {
+		t.Helper()
+
+		rig := newMergeRig(t)
+		rig.addLocalBranch(t, "feature")
+		rig.git(t, "switch", "-q", "feature")
+		p := squashOf(SourceBranch{Name: "feature"})
+		p.Target = "master"
+
+		return rig, p, rig.gitOut(t, "rev-parse", "master")
+	}
+
+	t.Run("a declined confirm", func(t *testing.T) {
+		rig, p, master := newRig(t)
+		p.Confirm = false
+
+		err := runMerge(t.Context(), rig.deps(declinePush), p)
+
+		t.Run("prints Aborted", func(t *testing.T) {
+			if err != nil || !strings.Contains(rig.stdout.String(), "Aborted.") {
+				t.Fatalf("err = %v, stdout = %q", err, rig.stdout.String())
+			}
+		})
+		t.Run("HEAD is still on the starting branch", func(t *testing.T) {
+			if got := rig.head(t); got != "feature" {
+				t.Fatalf("HEAD on %q, want feature", got)
+			}
+		})
+		t.Run("nothing was merged", func(t *testing.T) {
+			if got := rig.gitOut(t, "rev-parse", "master"); got != master {
+				t.Fatalf("master moved: %s -> %s", master, got)
+			}
+		})
+	})
+
+	t.Run("a target held by another worktree", func(t *testing.T) {
+		rig, p, master := newRig(t)
+		wt := filepath.Join(t.TempDir(), "held")
+		rig.git(t, "worktree", "add", "-q", wt, "master")
+
+		err := runMerge(t.Context(), rig.deps(declinePush), p)
+
+		t.Run("the error names the worktree", func(t *testing.T) {
+			if err == nil || !strings.Contains(err.Error(), "checked out in the worktree") ||
+				!strings.Contains(err.Error(), "held") {
+				t.Fatalf("err = %v, want the worktree holding master", err)
+			}
+		})
+		t.Run("HEAD is still on the starting branch", func(t *testing.T) {
+			if got := rig.head(t); got != "feature" {
+				t.Fatalf("HEAD on %q, want feature", got)
+			}
+		})
+		t.Run("nothing was merged", func(t *testing.T) {
+			if got := rig.gitOut(t, "rev-parse", "master"); got != master {
+				t.Fatalf("master moved: %s -> %s", master, got)
+			}
+		})
+	})
+
+	t.Run("a conflict found by the dry run", func(t *testing.T) {
+		rig, p, _ := newRig(t)
+		rig.git(t, "switch", "-q", "master")
+		mergeWrite(t, rig.dir, "feature.txt", "master\n")
+		rig.git(t, "add", "feature.txt")
+		rig.git(t, "commit", "-q", "-m", "feat: the same file")
+		master := rig.gitOut(t, "rev-parse", "master")
+		rig.git(t, "switch", "-q", "feature")
+
+		err := runMerge(t.Context(), rig.deps(declinePush), p)
+
+		t.Run("the merge is refused before the strategy is asked", func(t *testing.T) {
+			if err == nil || !strings.Contains(err.Error(), "conflict") || p.PickStrategyCalls != 0 {
+				t.Fatalf("err = %v, PickStrategyCalls = %d", err, p.PickStrategyCalls)
+			}
+		})
+		t.Run("HEAD is still on the starting branch", func(t *testing.T) {
+			if got := rig.head(t); got != "feature" {
+				t.Fatalf("HEAD on %q, want feature", got)
+			}
+		})
+		t.Run("nothing was merged", func(t *testing.T) {
+			if got := rig.gitOut(t, "rev-parse", "master"); got != master {
+				t.Fatalf("master moved: %s -> %s", master, got)
+			}
+		})
+	})
+}
+
+func TestRunMerge_OneLocalAndOneRemoteOnly(t *testing.T) {
+	rig := newMergeRig(t)
+	rig.addOrigin(t)
+	rig.addOriginOnlyBranch(t, "feat-r", "master")
+	p := squashOf(SourceBranch{}) // the first offered
+
+	err := runMerge(t.Context(), rig.deps(declinePush), p)
+	if err != nil {
+		t.Fatalf("runMerge: %v", err)
+	}
+
+	t.Run("the remote-only branch is the only source", func(t *testing.T) {
+		if want := []SourceBranch{{Name: "feat-r", RemoteOnly: true}}; !slices.Equal(p.SourcesOffered, want) {
+			t.Fatalf("sources = %+v, want %+v", p.SourcesOffered, want)
+		}
+	})
+	t.Run("the source cursor is the first line", func(t *testing.T) {
+		if p.SourceCursor != "feat-r" {
+			t.Fatalf("source cursor = %q, want feat-r", p.SourceCursor)
+		}
+	})
+	t.Run("the local branch is the only target", func(t *testing.T) {
+		if want := []string{"master"}; !slices.Equal(p.TargetsOffered, want) {
+			t.Fatalf("targets = %v, want %v", p.TargetsOffered, want)
+		}
+	})
+	t.Run("it merged into master", func(t *testing.T) {
+		if got := rig.headSubject(t, "master"); got != "chore: merged" {
+			t.Fatalf("master HEAD = %q", got)
+		}
+	})
+}
+
+func TestRunMerge_NoLocalTarget(t *testing.T) {
+	origin := newMergeRig(t)
+	origin.addOrigin(t)
+	origin.addOriginOnlyBranch(t, "feat-r", "master")
+	// A second clone with no commit: no local branch at all.
+	rig := &mergeRig{dir: t.TempDir(), stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, cfg: origin.cfg}
+	rig.git(t, "init", "-q", "-b", "empty")
+	rig.git(t, "remote", "add", "origin", origin.originDir)
+	rig.git(t, "fetch", "-q", "origin")
+	rig.rebuildClient(t)
+	p := squashOf(SourceBranch{Name: "feat-r", RemoteOnly: true})
+
+	err := runMerge(t.Context(), rig.deps(declinePush), p)
+
+	t.Run("the error names the source", func(t *testing.T) {
+		if err == nil || !strings.Contains(err.Error(), `no local branch to merge "feat-r" into`) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("no target picker opened", func(t *testing.T) {
+		if p.PickTargetCalls != 0 {
+			t.Fatalf("PickTargetCalls = %d, want 0", p.PickTargetCalls)
+		}
+	})
+	t.Run("the source was not materialized", func(t *testing.T) {
+		if rig.branchExists(t, "feat-r") {
+			t.Fatal("refs/heads/feat-r exists")
+		}
+	})
+}
+
+func TestRunMerge_NoBaseToDetect(t *testing.T) {
+	rig := newMergeRig(t)
+	rig.git(t, "branch", "-m", "trunk")
+	rig.git(t, "branch", "other")
+	rig.branchAt(t, "feature", "trunk", 500)
+	rig.git(t, "switch", "-q", "feature")
+	rig.cfg.Branch.Base = ""
+	rig.rebuildClient(t)
+	p := squashOf(SourceBranch{Name: "feature"})
+
+	err := runMerge(t.Context(), rig.deps(declinePush), p)
+
+	t.Run("no error", func(t *testing.T) {
+		if err != nil {
+			t.Fatalf("runMerge: %v", err)
+		}
+	})
+	t.Run("the target picker opened", func(t *testing.T) {
+		if p.PickTargetCalls != 1 {
+			t.Fatalf("PickTargetCalls = %d, want 1", p.PickTargetCalls)
+		}
+	})
+	t.Run("the cursor is a listed branch", func(t *testing.T) {
+		if !slices.Contains(p.TargetsOffered, p.TargetCursor) {
+			t.Fatalf("cursor %q is not in %v", p.TargetCursor, p.TargetsOffered)
+		}
+	})
+}
+
+func TestRunMerge_OrphanCurrentBranch(t *testing.T) {
+	rig := newMergeRig(t)
+	rig.commitAt(t, "master", 100)
+	rig.addOrigin(t)
+	rig.addOriginOnlyBranch(t, "lone", "master")
+	rig.branchAt(t, "feature", "master", 200)
+	rig.branchAt(t, "other", "master", 300)
+	// The current branch has no local ref, and the remote has one of its name.
+	rig.git(t, "switch", "-q", "--orphan", "lone")
+	rig.rebuildClient(t)
+	p := squashOf(SourceBranch{Name: "feature"})
+	p.TargetErr = huh.ErrUserAborted
+
+	err := runMerge(t.Context(), rig.deps(declinePush), p)
+
+	t.Run("the source cursor is the first line", func(t *testing.T) {
+		if len(p.SourcesOffered) == 0 || p.SourceCursor != p.SourcesOffered[0].Name || p.SourceCursor != "other" {
+			t.Fatalf("source cursor = %q, sources = %+v; want the first line, other", p.SourceCursor, p.SourcesOffered)
+		}
+	})
+	t.Run("a remote branch named as the current one is not offered", func(t *testing.T) {
+		for _, s := range p.SourcesOffered {
+			if s.Name == "lone" {
+				t.Fatalf("lone is offered: %+v", p.SourcesOffered)
+			}
+		}
+	})
+	t.Run("the target cursor is the first line", func(t *testing.T) {
+		if want := []string{"other", "master"}; !slices.Equal(p.TargetsOffered, want) || p.TargetCursor != "other" {
+			t.Fatalf("targets = %v, cursor = %q; want %v and other", p.TargetsOffered, p.TargetCursor, want)
+		}
+	})
+	t.Run("the error is the abort", func(t *testing.T) {
+		if !errors.Is(err, huh.ErrUserAborted) {
+			t.Fatalf("runMerge = %v, want huh.ErrUserAborted", err)
+		}
+	})
+	t.Run("the current branch is still unborn", func(t *testing.T) {
+		if rig.branchExists(t, "lone") {
+			t.Fatal("refs/heads/lone exists")
+		}
+	})
+}
+
+func TestRunMerge_EscOnTarget(t *testing.T) {
+	rig := newMergeRig(t)
+	rig.addOrigin(t)
+	rig.addOriginOnlyBranch(t, "feat-r", "master")
+	master := rig.gitOut(t, "rev-parse", "master")
+	p := squashOf(SourceBranch{Name: "feat-r", RemoteOnly: true})
+	p.TargetErr = huh.ErrUserAborted
+
+	err := runMerge(t.Context(), rig.deps(declinePush), p)
+
+	t.Run("the abort is returned", func(t *testing.T) {
+		if !errors.Is(err, huh.ErrUserAborted) {
+			t.Fatalf("runMerge = %v, want huh.ErrUserAborted", err)
+		}
+	})
+	t.Run("no local copy of the source is left", func(t *testing.T) {
+		if rig.branchExists(t, "feat-r") {
+			t.Fatal("refs/heads/feat-r exists")
+		}
+	})
+	t.Run("master unchanged", func(t *testing.T) {
+		if got := rig.gitOut(t, "rev-parse", "master"); got != master {
+			t.Fatalf("master moved: %s -> %s", master, got)
 		}
 	})
 }

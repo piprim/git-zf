@@ -100,7 +100,7 @@ func TestKeyActions(t *testing.T) {
 
 func TestOffersKey(t *testing.T) {
 	allWired := &tableDeps{
-		merge:      func(context.Context, SourceBranch) error { return nil },
+		merge:      func(context.Context, SourceBranch, pickTargetFunc) error { return nil },
 		track:      func(context.Context, string) error { return nil },
 		closeIssue: func(context.Context, string, string) error { return nil },
 		log:        func(context.Context, string) error { return nil },

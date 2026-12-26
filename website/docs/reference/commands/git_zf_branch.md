@@ -24,8 +24,9 @@ filters by text. A record in progress whose branch is neither here nor on
 the remote is listed last, marked ∅: abandon is its one action. Enter opens the actions of the
 branch under the cursor: checkout; issue close (merge) for an in-progress
 branch, the flow of git zf issue close; merge into current for a plain
-branch (on the current branch: merge into…, which asks for the target and
-checks it out first); pull request; abandon (record closed, no merge); track, which records
+branch (on the current branch: merge into…, which asks for the target among
+the local branches, newest commit first, as git zf branch merge does); pull
+request; abandon (record closed, no merge); track, which records
 a plain branch after the branch new form and renames it &lt;id&gt;@&lt;type&gt;@&lt;slug&gt;
 (a branch that is on the remote keeps its name and is recorded under it);
 log, the commits of that branch alone; delete. Each action also has a key on
@@ -67,7 +68,7 @@ git zf branch [flags]
 * [git zf](git_zf.md)	 - Git Zen workFlow: issue → branch → commit → review → close
 * [git zf branch close](git_zf_branch_close.md)	 - Record one tracked branch as closed, without merging or deleting it
 * [git zf branch list](git_zf_branch_list.md)	 - List branches
-* [git zf branch merge](git_zf_branch_merge.md)	 - Merge a branch into the current branch
+* [git zf branch merge](git_zf_branch_merge.md)	 - Merge a branch into another
 * [git zf branch new](git_zf_branch_new.md)	 - Create a new branch (manual input)
 * [git zf branch pr](git_zf_branch_pr.md)	 - Open a pull request for a branch on the forge
 * [git zf branch prune](git_zf_branch_prune.md)	 - Record branches merged or deleted outside git zf

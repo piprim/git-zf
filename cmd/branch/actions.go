@@ -24,7 +24,7 @@ type Actions struct {
 // tableDepsFor is the production tableDeps of one run of the table.
 func (b Branch) tableDepsFor(cmd *cobra.Command, c *git.Client, remote string) *tableDeps {
 	d := &tableDeps{
-		client: c, cfg: b.appConfig, remote: remote, stdout: os.Stdout, stderr: os.Stderr,
+		client: c, remote: remote, stdout: os.Stdout, stderr: os.Stderr,
 		pr: func(ctx context.Context, name string) error {
 			pd, err := b.prDepsFor(c, cmdutil.PushFlags{}, false)
 			if err != nil {
@@ -37,18 +37,16 @@ func (b Branch) tableDepsFor(cmd *cobra.Command, c *git.Client, remote string) *
 		track: func(ctx context.Context, name string) error {
 			return issueflow.Track(ctx, c, b.appConfig, b.startPrompter, name)
 		},
-		merge: func(ctx context.Context, source SourceBranch) error {
-			target, err := c.HeadBranch(ctx) // as runMerge does
+		merge: func(ctx context.Context, source SourceBranch, pick pickTargetFunc) error {
+			current, err := currentBranch(ctx, c)
 			if err != nil {
-				return fmt.Errorf("resolve current branch: %w", err)
-			}
-			if target == "" {
-				return errors.New("checkout a branch before merging into it (HEAD is detached)")
+				return err
 			}
 
 			md := b.mergeDepsFor(c, cmdutil.PushFlags{})
+			md.pickTarget = pick
 
-			return runMergeSource(ctx, md, b.mergePrompter(c, b.appConfig), target, source)
+			return runMergeSource(ctx, md, b.mergePrompter(c, b.appConfig), current, source)
 		},
 		prune: func(ctx context.Context) error {
 			return runPrune(ctx, os.Stdout, c, &huhPrunePrompter{}, pruneFlags{})

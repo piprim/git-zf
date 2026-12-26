@@ -6,10 +6,13 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/huh"
 	"github.com/piprim/git-zf/branch"
 	"github.com/piprim/git-zf/branch/branchtest"
 	"github.com/piprim/git-zf/config"
@@ -36,15 +39,57 @@ type scriptedBranchMenuPrompter struct {
 	RemoteAsked  string
 	RemoteBase   string
 	RemoteMerged bool
-	// Target answers PickTarget; TargetsOffered holds what it was offered.
+	// Target answers PickTarget, TargetErr first when set; with neither it
+	// answers the cursor it was given. TargetsOffered and TargetCursor hold
+	// what it was given, TargetCalls how often it was asked.
 	Target         string
+	TargetErr      error
 	TargetsOffered []string
+	TargetCursor   string
+	TargetCalls    int
 }
 
-func (p *scriptedBranchMenuPrompter) PickTarget(_ context.Context, _ string, targets []string) (string, error) {
-	p.TargetsOffered = targets
+func (p *scriptedBranchMenuPrompter) PickTarget(_ context.Context, _ string, targets []string, cursor string) (string, error) {
+	p.TargetCalls++
+	p.TargetsOffered, p.TargetCursor = targets, cursor
+	switch {
+	case p.TargetErr != nil:
+		return "", p.TargetErr
+	case p.Target != "":
+		return p.Target, nil
+	}
 
-	return p.Target, nil
+	return cursor, nil
+}
+
+// realMerge is tableDeps.merge on the real sequence, with mp for the merge's
+// own questions: what tableDepsFor wires, without the production forms.
+func realMerge(rig *pruneTestRig, mp *scriptedMergePrompter) func(context.Context, SourceBranch, pickTargetFunc) error {
+	return func(ctx context.Context, source SourceBranch, pick pickTargetFunc) error {
+		current, err := currentBranch(ctx, rig.client)
+		if err != nil {
+			return err
+		}
+		d := mergeDeps{client: rig.client, cfg: &config.AppConfig{}, pickTarget: pick}
+
+		return runMergeSource(ctx, d, mp, current, source)
+	}
+}
+
+// dateBranch adds an empty commit dated unix to the branch name, checked out
+// or not: the commits of a rig share a second, and the target list is
+// ordered by committer date.
+func dateBranch(t *testing.T, dir, name string, unix int64) {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), "git", "commit-tree", name+"^{tree}", "-p", name, "-m", "chore: date "+name)
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "GIT_COMMITTER_DATE=@"+strconv.FormatInt(unix, 10)+" +0000")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git commit-tree on %s: %v", name, err)
+	}
+	gitIn(t, dir, "update-ref", "refs/heads/"+name, strings.TrimSpace(string(out)))
 }
 
 func (p *scriptedBranchMenuPrompter) ConfirmDeleteRemote(_ context.Context, name, _, base string, merged bool) (bool, error) {
@@ -508,7 +553,7 @@ func TestRunBranchAction(t *testing.T) {
 		rig := newTableRig(t)
 		d := rig.deps()
 		var got SourceBranch
-		d.merge = func(_ context.Context, src SourceBranch) error { got = src; return nil }
+		d.merge = func(_ context.Context, src SourceBranch, _ pickTargetFunc) error { got = src; return nil }
 		reopen, err := runBranchAction(t.Context(), d, &scriptedBranchMenuPrompter{}, actionMerge, &plain)
 		if err != nil || !reopen || got != (SourceBranch{Name: "spike"}) {
 			t.Errorf("err = %v, reopen = %v, got = %+v", err, reopen, got)
@@ -620,37 +665,171 @@ func TestRunKey(t *testing.T) {
 			t.Errorf("err = %v, reopen = %v, slug = %q, name = %q", err, reopen, gotSlug, gotName)
 		}
 	})
-	t.Run("m merges the plain row and reopens", func(t *testing.T) {
+	t.Run("m on another row merges into the current branch with no question", func(t *testing.T) {
 		rig := newTableRig(t)
 		d := rig.deps()
 		var got SourceBranch
-		d.merge = func(_ context.Context, src SourceBranch) error { got = src; return nil }
-		reopen, err := runKey(t.Context(), d, &scriptedBranchMenuPrompter{}, "m", &plain)
-		if err != nil || !reopen || got != (SourceBranch{Name: "spike"}) {
-			t.Errorf("err = %v, reopen = %v, got = %+v", err, reopen, got)
-		}
-	})
-	t.Run("m on the current row asks the target, checks it out and merges the row into it", func(t *testing.T) {
-		rig := newTableRig(t)
-		gitIn(t, rig.dir, "checkout", "-q", "spike")
-		d := rig.deps()
-		d.cfg = &config.AppConfig{} // no [branch] base, as in the default config: detected
-		var got SourceBranch
-		var target string
-		d.merge = func(_ context.Context, src SourceBranch) error {
-			got = src
-			target, _ = rig.client.CurrentBranch()
+		asksTarget := true
+		d.merge = func(_ context.Context, src SourceBranch, pick pickTargetFunc) error {
+			got, asksTarget = src, pick != nil
 
 			return nil
 		}
-		p := &scriptedBranchMenuPrompter{Target: "master"}
-		current := branch.Row{BranchName: "spike", Plain: true, Current: true}
-		reopen, err := runKey(t.Context(), d, p, "m", &current)
-		if err != nil || !reopen || got != (SourceBranch{Name: "spike"}) || target != "master" {
-			t.Errorf("err = %v, reopen = %v, got = %+v, merged into %q", err, reopen, got, target)
+		p := &scriptedBranchMenuPrompter{}
+		reopen, err := runKey(t.Context(), d, p, "m", &plain)
+		if err != nil || !reopen || got != (SourceBranch{Name: "spike"}) {
+			t.Errorf("err = %v, reopen = %v, got = %+v", err, reopen, got)
 		}
-		if len(p.TargetsOffered) == 0 || p.TargetsOffered[0] != "master" || slices.Contains(p.TargetsOffered, "spike") {
-			t.Errorf("targets offered = %v, want master first and no spike", p.TargetsOffered)
+		if asksTarget || p.TargetCalls != 0 {
+			t.Errorf("a target picker was handed to the merge (%v) or opened (%d times)", asksTarget, p.TargetCalls)
+		}
+	})
+
+	currentSpike := branch.Row{BranchName: "spike", Plain: true, Current: true}
+	// onSpike is the table rig standing on spike.
+	onSpike := func(t *testing.T) *pruneTestRig {
+		t.Helper()
+
+		rig := newTableRig(t)
+		gitIn(t, rig.dir, "checkout", "-q", "spike")
+
+		return rig
+	}
+	head := func(t *testing.T, rig *pruneTestRig) string {
+		t.Helper()
+
+		return gitIn(t, rig.dir, "symbolic-ref", "--short", "HEAD")
+	}
+
+	t.Run("m on the current row asks the target and hands it to the merge", func(t *testing.T) {
+		rig := onSpike(t)
+		dateBranch(t, rig.dir, "master", 100)
+		dateBranch(t, rig.dir, "51@fix@prune", 150)
+		dateBranch(t, rig.dir, "42@feat@assign", 200)
+		dateBranch(t, rig.dir, "spike", 300)
+		mp := squashOf(SourceBranch{})
+		var targetAtConfirm, headAtConfirm string
+		mp.OnConfirm = func(_, target string) { targetAtConfirm, headAtConfirm = target, head(t, rig) }
+		d := rig.deps()
+		d.merge = realMerge(rig, mp)
+		p := &scriptedBranchMenuPrompter{Target: "master"}
+
+		reopen, err := runKey(t.Context(), d, p, "m", &currentSpike)
+
+		t.Run("the target is handed to the merge", func(t *testing.T) {
+			if targetAtConfirm != "master" {
+				t.Fatalf("merge target = %q, want master", targetAtConfirm)
+			}
+		})
+		t.Run("HEAD is still on the row's branch when the merge starts", func(t *testing.T) {
+			if headAtConfirm != "spike" {
+				t.Fatalf("HEAD on %q at the confirm, want spike", headAtConfirm)
+			}
+		})
+		t.Run("the list is newest first without the row", func(t *testing.T) {
+			if want := []string{"42@feat@assign", "51@fix@prune", "master"}; !slices.Equal(p.TargetsOffered, want) {
+				t.Fatalf("targets = %v, want %v", p.TargetsOffered, want)
+			}
+		})
+		t.Run("the cursor is the closest branch", func(t *testing.T) {
+			// Every branch is as close: the base wins, not the first line.
+			if p.TargetCursor != "master" {
+				t.Fatalf("cursor = %q, want master", p.TargetCursor)
+			}
+		})
+		t.Run("the table reopens", func(t *testing.T) {
+			if err != nil || !reopen {
+				t.Fatalf("err = %v, reopen = %v", err, reopen)
+			}
+		})
+		t.Run("the user is left on the target", func(t *testing.T) {
+			if got := head(t, rig); got != "master" {
+				t.Fatalf("HEAD on %q, want master", got)
+			}
+		})
+	})
+	t.Run("m on the only local branch", func(t *testing.T) {
+		rig := newPruneRig(t)
+		d := rig.deps()
+		d.merge = realMerge(rig, squashOf(SourceBranch{}))
+		p := &scriptedBranchMenuPrompter{}
+		only := branch.Row{BranchName: "master", Plain: true, Current: true}
+
+		reopen, err := runKey(t.Context(), d, p, "m", &only)
+
+		if err == nil || !strings.Contains(err.Error(), `no local branch to merge "master" into`) {
+			t.Errorf("err = %v, want the error naming the source", err)
+		}
+		if p.TargetCalls != 0 || !reopen {
+			t.Errorf("target asked %d times, reopen = %v; want 0 and true", p.TargetCalls, reopen)
+		}
+	})
+	t.Run("m on the current row with an unreachable remote", func(t *testing.T) {
+		rig := onSpike(t)
+		gitIn(t, rig.dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+		d := rig.deps()
+		d.merge = realMerge(rig, squashOf(SourceBranch{}))
+		p := &scriptedBranchMenuPrompter{}
+
+		_, err := runKey(t.Context(), d, p, "m", &currentSpike)
+
+		if !errors.Is(err, ErrRemoteUnreachable) {
+			t.Errorf("err = %v, want ErrRemoteUnreachable", err)
+		}
+		if p.TargetCalls != 0 || head(t, rig) != "spike" {
+			t.Errorf("target asked %d times, HEAD on %q; want 0 and spike", p.TargetCalls, head(t, rig))
+		}
+	})
+	t.Run("m on the current row behind its remote", func(t *testing.T) {
+		rig := onSpike(t)
+		gitIn(t, rig.dir, "commit", "-q", "--allow-empty", "-m", "feat: theirs")
+		gitIn(t, rig.dir, "push", "-q", "origin", "spike")
+		gitIn(t, rig.dir, "reset", "-q", "--hard", "HEAD~1")
+		d := rig.deps()
+		d.merge = realMerge(rig, squashOf(SourceBranch{}))
+		p := &scriptedBranchMenuPrompter{}
+
+		_, err := runKey(t.Context(), d, p, "m", &currentSpike)
+
+		if !errors.Is(err, ErrRemoteMoved) {
+			t.Errorf("err = %v, want ErrRemoteMoved", err)
+		}
+		if p.TargetCalls != 0 || head(t, rig) != "spike" {
+			t.Errorf("target asked %d times, HEAD on %q; want 0 and spike", p.TargetCalls, head(t, rig))
+		}
+	})
+	t.Run("m on the current row with no base to detect", func(t *testing.T) {
+		rig := newPruneRig(t) // no remote
+		rig.createGitBranch(t, "spike")
+		gitIn(t, rig.dir, "branch", "-m", "master", "trunk")
+		gitIn(t, rig.dir, "checkout", "-q", "spike")
+		mp := squashOf(SourceBranch{})
+		mp.Confirm = false
+		d := rig.deps()
+		d.merge = realMerge(rig, mp)
+		p := &scriptedBranchMenuPrompter{}
+
+		_, err := runKey(t.Context(), d, p, "m", &currentSpike)
+
+		if err != nil || p.TargetCalls != 1 || p.TargetCursor != "trunk" {
+			t.Errorf("err = %v, target asked %d times, cursor = %q; want the picker open on trunk", err, p.TargetCalls, p.TargetCursor)
+		}
+	})
+	t.Run("esc on the target returns to the table", func(t *testing.T) {
+		rig := onSpike(t)
+		master := gitIn(t, rig.dir, "rev-parse", "master")
+		d := rig.deps()
+		d.merge = realMerge(rig, squashOf(SourceBranch{}))
+		p := &scriptedBranchMenuPrompter{TargetErr: huh.ErrUserAborted}
+
+		reopen, err := runKey(t.Context(), d, p, "m", &currentSpike)
+
+		var printed bytes.Buffer
+		if !afterAction(reopen, err, &printed) || printed.Len() != 0 {
+			t.Errorf("reopen = %v, err = %v, printed %q; want the table again and no word", reopen, err, printed.String())
+		}
+		if head(t, rig) != "spike" || gitIn(t, rig.dir, "rev-parse", "master") != master {
+			t.Errorf("HEAD on %q, master moved: %v", head(t, rig), gitIn(t, rig.dir, "rev-parse", "master") != master)
 		}
 	})
 	t.Run("u calls pr and reopens", func(t *testing.T) {

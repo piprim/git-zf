@@ -9,7 +9,6 @@ import (
 
 	"github.com/charmbracelet/huh"
 	"github.com/piprim/git-zf/branch"
-	"github.com/piprim/git-zf/config"
 	"github.com/piprim/git-zf/git"
 	"github.com/piprim/git-zf/tty"
 	"github.com/piprim/git-zf/tui"
@@ -91,12 +90,13 @@ func without(entries []branchAction, drop ...branchAction) []branchAction {
 // are injected; a nil func removes its entry from the menu.
 type tableDeps struct {
 	client *git.Client
-	cfg    *config.AppConfig
 	remote string // the clone's remote, for a RemoteOnly row's ref; "" when none
 	stdout io.Writer
 	stderr io.Writer
 
-	merge        func(ctx context.Context, source SourceBranch) error
+	// merge merges source into the branch pick asks for; a nil pick is no
+	// question: the current branch.
+	merge        func(ctx context.Context, source SourceBranch, pick pickTargetFunc) error
 	track        func(ctx context.Context, name string) error
 	closeIssue   func(ctx context.Context, issueSlug, branchName string) error
 	log          func(ctx context.Context, ref string) error
@@ -279,8 +279,9 @@ func runPick(ctx context.Context, d *tableDeps, pick tui.BranchPick) (reopen boo
 }
 
 // runBranchAction runs one entry; reopen is false for checkout and issue
-// close alone. merge into… leaves the user on another branch too, and
-// reopens: the table shows where the merge left them.
+// close alone. merge into… checks nothing out: the merge itself moves the
+// user to the target it asked, once confirmed, and the table reopens to show
+// where it left them.
 func runBranchAction(
 	ctx context.Context, d *tableDeps, p BranchMenuPrompter, a branchAction, row *branch.Row,
 ) (reopen bool, err error) {
@@ -290,9 +291,9 @@ func runBranchAction(
 	case actionIssueClose:
 		return false, d.closeIssue(ctx, row.IssueSlug, row.BranchName)
 	case actionMerge:
-		return true, d.merge(ctx, SourceBranch{Name: row.BranchName, RemoteOnly: row.RemoteOnly})
+		return true, d.merge(ctx, SourceBranch{Name: row.BranchName, RemoteOnly: row.RemoteOnly}, nil)
 	case actionMergeInto:
-		return true, mergeInto(ctx, d, p, row.BranchName)
+		return true, d.merge(ctx, SourceBranch{Name: row.BranchName}, p.PickTarget)
 	case actionPR:
 		return true, d.pr(ctx, row.BranchName)
 	case actionAbandon:
@@ -313,45 +314,6 @@ func runBranchAction(
 	}
 
 	return true, fmt.Errorf("unknown action %q", a)
-}
-
-// mergeInto merges source, the current branch, into a branch the user picks:
-// that branch is checked out, then the merge runs as on any other row. The
-// user is left on the target, whatever the merge does.
-func mergeInto(ctx context.Context, d *tableDeps, p BranchMenuPrompter, source string) error {
-	locals, err := d.client.LocalBranchNames()
-	if err != nil {
-		return fmt.Errorf("list local branches: %w", err)
-	}
-	base := ""
-	if d.cfg != nil {
-		base = d.cfg.Branch.Base
-	}
-	if base == "" { // the default config: auto-detect
-		base, _ = d.client.DefaultBaseBranch() // none found: no default, the list is still offered
-	}
-	var targets []string
-	for _, n := range locals {
-		switch n {
-		case source:
-		case base:
-			targets = slices.Insert(targets, 0, n) // the usual target first
-		default:
-			targets = append(targets, n)
-		}
-	}
-	if len(targets) == 0 {
-		return fmt.Errorf("no other local branch to merge %q into", source)
-	}
-	target, err := p.PickTarget(ctx, source, targets)
-	if err != nil {
-		return err //nolint:wrapcheck // huh.ErrUserAborted must stay detectable
-	}
-	if err := checkoutBranch(ctx, d.client, target); err != nil {
-		return err
-	}
-
-	return d.merge(ctx, SourceBranch{Name: source})
 }
 
 // checkoutBranch checks name out, a remote-only name included (git creates

@@ -210,6 +210,41 @@ func TestBranchRootCmd_Long(t *testing.T) {
 			}
 		}
 	})
+	t.Run("m on the current row asks the target and checks nothing out", func(t *testing.T) {
+		if strings.Contains(long, "checks it out first") || !strings.Contains(long, "which asks for the target") {
+			t.Errorf("Long:\n%s", long)
+		}
+	})
+}
+
+func TestMergeCmd_Help(t *testing.T) {
+	root := New(&config.AppConfig{}, Actions{}).GetRootCmd()
+	merge, _, err := root.Find([]string{"merge"})
+	if err != nil {
+		t.Fatalf("find merge: %v", err)
+	}
+	long := strings.Join(strings.Fields(merge.Long), " ") // the wrapping is not the text
+
+	t.Run("the short line names no current branch", func(t *testing.T) {
+		if merge.Short != "Merge a branch into another" {
+			t.Errorf("Short = %q", merge.Short)
+		}
+	})
+	t.Run("both questions are described", func(t *testing.T) {
+		if !strings.Contains(long, "then the branch to merge it into") {
+			t.Errorf("Long:\n%s", merge.Long)
+		}
+	})
+	t.Run("the target is no longer the current branch", func(t *testing.T) {
+		if strings.Contains(long, "into the current branch") {
+			t.Errorf("Long:\n%s", merge.Long)
+		}
+	})
+	t.Run("nothing is checked out before the merge is confirmed", func(t *testing.T) {
+		if !strings.Contains(long, "Nothing is checked out before the merge is confirmed") {
+			t.Errorf("Long:\n%s", merge.Long)
+		}
+	})
 }
 
 // tableDepsFor is what runTable opens the table with: the actions of other

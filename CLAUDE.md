@@ -529,8 +529,9 @@ field of the group such as `Review.prompter` when a form is in the way).
 (`menuEntriesFor`, `cmd/branch/table.go`), the keys `C`, `c`, `m`, `u`, `a`
 (twice), `t`, `l`, `D` (twice) act on the row directly (`keyActions`,
 `offersKey`, `runKey`, `TestBranchTable_ActionKeys`; `m` on the current
-row is `actionMergeInto`: `mergeInto` asks the target with
-`BranchMenuPrompter.PickTarget`, checks it out, then merges), and `runBranchAction`
+row is `actionMergeInto`: `d.merge` with `BranchMenuPrompter.PickTarget` as
+its target picker, no checkout; on any other row the picker is nil and the
+target is the current branch), and `runBranchAction`
 runs the entry with the terminal free, as `listAction` does for the issue
 table. After an action `runBranchTable` calls `tui.DiscardInput`
 (`tui/discard_linux.go`, `TestDiscardInput`): the keys typed while the action
@@ -590,6 +591,32 @@ and in `runMergeSource` for `m` in the table) and stops with
 behind or diverged from its remote branch with `ErrRemoteMoved` and prints the
 command to take the commits, with no offer (`TestRunMerge_SourceBehindRemote`). A table reuses its client across actions:
 `runBranchTable` and `listAction` call `git.Client.RetryRemote` before each one.
+
+The three entries (`branch merge`, `m` on the current row, `m` on another
+row) fetch exactly once, then run one sequence, `mergeSource`
+(`cmd/branch/merge.go`): `checkSource` (the two refusals of an issue branch,
+`checkSourceRemote`), `targetFor`, `mergeFetched`. `branch merge` picks the
+source between the fetch and that sequence (`collectSources`: the local
+branches newest first, then the remote-only ones; a single local branch and
+the remote branch named as the current one are left out). The target comes
+from `mergeDeps.pickTarget`: nil means the current branch and no question
+(`m` on another row); `runMerge` sets `MergePrompter.PickTarget`, the table
+`BranchMenuPrompter.PickTarget`, both served by `pickTargetForm`. The command
+checks nothing out: it hands the target to `mergeflow.Run`, which checks it
+out after `ConfirmMerge`, so a refusal, a declined confirm or Esc leaves the
+user on their branch (`TestRunMerge_StaysPut`, `_SourceRefused_NoTargetAsked`,
+`_IntoAnotherTarget`). A picker is never given a cursor that is not in its
+list (`_OrphanCurrentBranch`).
+
+The lists and the target's starting cursor are read in `git/branch_order.go`:
+`LocalBranchesByDate`, `RemoteBranchesByDate` and `ClosestBranch`, asked only
+when the branch merged is the current one. It reads `%(refname)` and
+`%(ahead-behind:<hash of the source>)`, whose second number is "the source is
+ahead of the branch"; an error of `DefaultBaseBranch` or a base that is not a
+local branch reads as "no base branch", never as an error.
+
+    mise exec -- go test ./git/... -run "TestClosestBranch|TestLocalBranchesByDate|TestRemoteBranchesByDate" -v
+    mise exec -- go test ./cmd/branch/... -run "^TestRunMerge_(SourceList|TargetList|IntoAnotherTarget|SourceRefused|StaysPut|OneLocal|NoLocalTarget|NoBaseToDetect|OrphanCurrentBranch|EscOnTarget)|^TestRunKey|^TestMergeCmd_Help" -v
 
 `issue close` and `branch merge` share `cmd/mergeflow` as their merge engine.
 `branch merge` REFUSES issue branches as the source (it redirects to `issue

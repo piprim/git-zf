@@ -34,7 +34,7 @@ A value in `branch.remote` skips this, and is not checked against `git remote`. 
 Where git's own upstream of a branch (`branch.<name>.remote` and `.merge` in git's configuration) is used instead, `branch.remote` is not read:
 
 - `L` in `git zf log` fetches from and pushes to the branch's upstream remote (`%(upstream:remotename)`, `git/linearize.go:63-76`, `git/linearize.go:134-138`);
-- `D` on a local row of the branch table tells whether the branch is merged against its upstream, else `HEAD`, as `git branch -d` does (`mergedForDelete`, `cmd/branch/table.go:520-528`).
+- `D` on a local row of the branch table tells whether the branch is merged against its upstream, else `HEAD`, as `git branch -d` does (`mergedForDelete`, `cmd/branch/table.go:483-492`).
 
 After a forge merge from a fork, the base is fetched from the URL of the tracker's project, derived from the remote's URL, not from a remote name (`issueflow.ForkUpstream`, `cmd/issueflow/pullrequest.go:155-163`).
 
@@ -50,14 +50,14 @@ After a forge merge from a fork, the base is fetched from the URL of the tracker
 |---|---|---|
 | `branch new`, `issue start <id>`, `s` and `n` in `issue list`, `issue new` with a start | The branch the new branch or worktree is cut from. With more than one branch in the clone (local and remote-tracking), it is the preselected entry of a picker, and the branch picked wins; with one, it is used as it is. With `--parent`, the parent issue's branch in progress is the base and `branch.base` is not read | `cmd/issueflow/start.go:134-147`, `cmd/issueflow/start.go:508-516`, `cmd/issueflow/start.go:535-565` |
 | `issue close` | The preselected merge target, replaced by the parent issue's branch when the issue has a parent (`issueflow.ResolveParentBranch`). `--base` wins over both. A branch with an open pull request is merged against the pull request's base, with no picker, and a `--base` that differs from it is refused (`pull request #<n> targets "<base>", not "<branch>"`) | `cmd/issue/close.go:294-326`, `cmd/issueflow/parent.go:23-58`, `cmd/issue/close.go:423-444` |
-| `issue close`, `branch merge` | The branch checked out before a just-created local copy of the source is deleted, when the merge does not commit and that copy is the current branch | `cmd/issue/close.go:252`, `cmd/branch/merge.go:236`, `git/git.go:712-728` |
+| `issue close` | The branch checked out before a just-created local copy of the source is deleted, when the merge does not commit and that copy is the current branch. `branch merge` does not read the base there: it checks out the merge target (`rollbackMaterialized`, `cmd/branch/merge.go:414-419`) | `cmd/issue/close.go:265`, `git/git.go:712-728` |
 | `commit` | On a git-zf issue branch, the branch the push proposal previews a merge into (redirected to the parent's branch as for `issue close`); and no pull request is offered after a push of the base itself | `cmd/commit/commit.go:267`, `cmd/commit/commit.go:286-303`, `cmd/commit/pullrequest.go:43-49` |
 | `branch pr`, the pull request offered by `commit` | The base of the pull request draft, replaced by the parent's branch when the branch's record has one. `branch pr` refuses to open one for the draft's base itself | `cmd/issueflow/pullrequest.go:76-100`, `cmd/branch/pr.go:109-112` |
 | `t` in the branch table, `review track` (also under `issue` and `branch`) | A free-named branch that is the base is refused: `branch "<name>" is the base branch: it is not tracked` | `cmd/issueflow/track.go:209-215` |
-| `m` on the current row of the branch table | The base is listed first among the targets to merge into | `cmd/branch/table.go:326-342` |
+| `branch merge` when the current branch is the one merged, `m` on the current row of the branch table | Where the cursor of the target picker starts (`Client.ClosestBranch`): the base wins a tie between two equally close branches, and is the choice when no branch is closer. The list itself is newest commit first; a base that is not a local branch is ignored | `git/branch_order.go:64-111`, `cmd/branch/merge.go:248-275` (`targetFor`) |
 | `branch prune` | The base its merge detection compares against. `--base` wins | `cmd/branch/branch.go:345-352` |
 | `branch prune-tracker` | The branch it leaves out of its candidates. `--base` wins | `cmd/branch/prune_tracker.go:71-74`, `cmd/branch/prune_tracker.go:271-278` |
-| `D` on a remote-only row of the branch table | Tells whether the remote branch was merged | `cmd/branch/table.go:428-431` |
+| `D` on a remote-only row of the branch table | Tells whether the remote branch was merged | `cmd/branch/table.go:390-393` |
 | `issue close` with nothing to close, on a branch that is not an issue branch | The hint to `branch merge` is printed when the base does not hold the branch | `cmd/issue/close.go:684-692` |
 
 ### Where a worktree goes

@@ -199,9 +199,25 @@ under the cursor; `c` merges.
 $ git zf branch merge
 ```
 
-Pick a local or remote-only branch and merge it into the current branch
-with one of the same strategies, then offer to delete the source, locally
-and on the remote, and propose a push. The remote and branch chains are
+Two questions: the branch to merge, then the branch to merge it into. Both
+lists show the newest commit first. The first holds the local branches, then
+the ones that exist only on the remote, and starts on the current branch.
+The second holds the local branches: it starts on the current branch, or,
+when the current branch is the one you merge, on the closest branch in its
+history, which is most often the branch it was created from. So a work
+branch is merged from where you stand:
+
+```
+Branch to merge:        > my-work        (the current branch)
+Merge my-work into      > master
+```
+
+The source is then merged into the target with one of the same strategies,
+you are offered to delete the source, locally and on the remote, and a push
+of the target is proposed. Nothing is checked out before you confirm the
+merge: a refusal or a declined confirmation leaves you where you were, and a
+merge leaves you on the target. Esc on either question ends the command
+with nothing done. The remote and branch chains are
 fetched first (no remote is no error; when the remote does not answer,
 nothing is merged, whatever the strategy). A local source whose remote
 branch holds commits it lacks is refused with the command to take them and
@@ -215,10 +231,11 @@ removed), and confirming deletion for a source held by a kept worktree
 keeps the local branch with a warning while still deleting the remote
 branch. A branch held by a stale worktree entry is refused with a
 `git worktree prune` hint. With Rebase, if the commit is made on the source
-and the current branch cannot fast-forward to it, nothing was merged: the
+and the target cannot fast-forward to it, nothing was merged: the
 source is put back at the tip it had (a source that was only on the remote
-is removed again) and the merge fails with git's reason. When the current
-branch is the base branch, its push also offers
+is removed again) and the merge fails with git's reason. A target checked
+out in another working tree is refused before anything is asked about the
+merge. When the target is the base branch, its push also offers
 [a version tag](commit.md#a-version-tag).
 
 ## Commands used

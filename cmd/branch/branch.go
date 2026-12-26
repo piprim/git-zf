@@ -73,8 +73,9 @@ filters by text. A record in progress whose branch is neither here nor on
 the remote is listed last, marked ∅: abandon is its one action. Enter opens the actions of the
 branch under the cursor: checkout; issue close (merge) for an in-progress
 branch, the flow of git zf issue close; merge into current for a plain
-branch (on the current branch: merge into…, which asks for the target and
-checks it out first); pull request; abandon (record closed, no merge); track, which records
+branch (on the current branch: merge into…, which asks for the target among
+the local branches, newest commit first, as git zf branch merge does); pull
+request; abandon (record closed, no merge); track, which records
 a plain branch after the branch new form and renames it <id>@<type>@<slug>
 (a branch that is on the remote keeps its name and is recorded under it);
 log, the commits of that branch alone; delete. Each action also has a key on

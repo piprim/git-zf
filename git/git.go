@@ -810,6 +810,13 @@ func (c *Client) CreateBranch(name, baseBranch string) error {
 // only on the remote (fresh clone, never checked out locally) is still offered
 // as a base candidate — mirroring how LocalBranchNames feeds the local ones.
 func (c *Client) RemoteBranchNames() ([]string, error) {
+	return c.remoteBranches(context.Background())
+}
+
+// remoteBranches is the one rule for what a branch of the remote is: a
+// tracking ref that is neither the remote's HEAD nor a chain's (zf/). The
+// names come in for-each-ref's order, which opts (a --sort) may set.
+func (c *Client) remoteBranches(ctx context.Context, opts ...string) ([]string, error) {
 	remote, err := c.Remote()
 	if err != nil {
 		return nil, fmt.Errorf("resolve remote: %w", err)
@@ -819,16 +826,15 @@ func (c *Client) RemoteBranchNames() ([]string, error) {
 	}
 
 	prefix := "refs/remotes/" + remote + "/"
+	args := append([]string{"for-each-ref", "--format=%(refname)"}, opts...) //nolint:goconst // a git subcommand
 
-	out, err := c.output(context.Background(), "for-each-ref", "--format=%(refname)", prefix)
+	out, err := c.output(ctx, append(args, prefix)...)
 	if err != nil {
 		return nil, fmt.Errorf("list references: %w", err)
 	}
 
 	var names []string
 	for _, ref := range strings.Fields(out) {
-		// Skip the remote HEAD symref (refs/remotes/<remote>/HEAD) and the
-		// git-zf chain tracking refs under zf/, which are never branches.
 		if short := strings.TrimPrefix(ref, prefix); short != "" && short != "HEAD" && !strings.HasPrefix(short, "zf/") {
 			names = append(names, short)
 		}

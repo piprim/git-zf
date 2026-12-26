@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	branchpkg "github.com/piprim/git-zf/branch"
 	"github.com/piprim/git-zf/cmd/cmdutil"
@@ -21,11 +22,20 @@ func (b Branch) mergeCmd() *cobra.Command {
 	var pf cmdutil.PushFlags
 	cmd := &cobra.Command{
 		Use:   "merge",
-		Short: "Merge a branch into the current branch",
-		Long: `Pick a local or remote branch and merge it into the current branch
-(rebase, squash, or classic), then optionally delete it and push. Any branch
-can be the source: one git zf created, or a plain git branch that follows no
-naming convention. Issue branches are refused — use ` + "`git zf issue close`" + ` for those.
+		Short: "Merge a branch into another",
+		Long: `Pick the branch to merge, then the branch to merge it into, and merge
+(rebase, squash, or classic), then optionally delete the merged branch and
+push. Any branch can be merged: one git zf created, or a plain git branch
+that follows no naming convention. Issue branches are refused — use ` + "`git zf issue close`" + ` for those.
+
+Both lists show the newest commit first. The branch to merge is picked among
+the local branches, then the ones that exist only on the remote; the current
+branch is in the list and preselected. The branch to merge into is a local
+one: the current branch is preselected, or, when the current branch is the
+one merged, the closest branch in its history (most often the branch it was
+created from). Nothing is checked out before the merge is confirmed: a
+refusal or a declined confirmation leaves you where you were, and a merge
+leaves you on the branch merged into.
 
 The remote is fetched first. When it does not answer nothing is merged,
 whatever the strategy. A source whose remote branch holds commits the local
@@ -81,26 +91,43 @@ type mergeDeps struct {
 	pushConfirm  pushflow.ConfirmFunc
 	tagForms     pushflow.TagForms // the zero value never offers a version tag
 	tracker      tracker.Tracker   // nil ⇒ no forge
+	// pickTarget asks the branch to merge into. nil ⇒ no question: the
+	// current branch, which is what m on another row of the table wants.
+	pickTarget pickTargetFunc
 }
 
-// runMerge merges a picked source branch into the current branch via the shared
-// mergeflow engine, refusing issue-branch sources and running the post-merge
-// delete/push steps.
-func runMerge(ctx context.Context, d mergeDeps, prompter MergePrompter) (err error) {
+// pickTargetFunc asks which of targets the branch source is merged into, the
+// cursor starting on cursor, one of them; huh.ErrUserAborted on esc.
+type pickTargetFunc func(ctx context.Context, source string, targets []string, cursor string) (string, error)
+
+// currentBranch is the branch a merge starts from; a detached HEAD is refused.
+func currentBranch(ctx context.Context, c *git.Client) (string, error) {
 	// Not CurrentBranch, which says "heads/<name>" when a tag has that name.
-	target, err := d.client.HeadBranch(ctx)
+	name, err := c.HeadBranch(ctx)
 	if err != nil {
-		return fmt.Errorf("resolve current branch: %w", err)
+		return "", fmt.Errorf("resolve current branch: %w", err)
 	}
-	if target == "" {
-		return errors.New("checkout a branch before merging into it (HEAD is detached)")
+	if name == "" {
+		return "", errors.New("checkout a branch before merging (HEAD is detached)")
+	}
+
+	return name, nil
+}
+
+// runMerge asks the branch to merge, then the branch to merge it into, and
+// merges through the shared mergeflow engine. It checks nothing out: the
+// engine moves HEAD to the target, once the merge is confirmed.
+func runMerge(ctx context.Context, d mergeDeps, prompter MergePrompter) error {
+	current, err := currentBranch(ctx, d.client)
+	if err != nil {
+		return err
 	}
 
 	if err := fetchForMerge(ctx, d.client); err != nil {
 		return err
 	}
 
-	sources, err := collectSources(d.client, target)
+	sources, err := collectSources(ctx, d.client, current)
 	if err != nil {
 		return err
 	}
@@ -110,12 +137,20 @@ func runMerge(ctx context.Context, d mergeDeps, prompter MergePrompter) (err err
 		return nil
 	}
 
-	source, err := prompter.PickSource(ctx, sources)
+	// The cursor is a line of the list: the current branch is not one when it
+	// is unborn or orphan, or the only local branch.
+	cursor := sources[0].Name
+	if slices.ContainsFunc(sources, func(s SourceBranch) bool { return s.Name == current }) {
+		cursor = current
+	}
+	source, err := prompter.PickSource(ctx, sources, cursor)
 	if err != nil {
 		return err //nolint:wrapcheck // prompter already wraps
 	}
 
-	return mergeFetched(ctx, d, prompter, target, source)
+	d.pickTarget = prompter.PickTarget // d is a copy
+
+	return mergeSource(ctx, d, prompter, current, source)
 }
 
 // ErrRemoteUnreachable is returned by a merge whose fetch failed: what the
@@ -179,18 +214,70 @@ func checkSourceRemote(ctx context.Context, c *git.Client, source SourceBranch) 
 	return ErrRemoteMoved
 }
 
-// runMergeSource merges source into target (the current branch) without the
-// source picker: the branch table calls it with the row under the cursor.
-func runMergeSource(ctx context.Context, d mergeDeps, prompter MergePrompter, target string, source SourceBranch) error {
+// runMergeSource merges source without the source picker: the branch table
+// calls it with the row under the cursor. current is the branch the user is
+// on, and the target unless d.pickTarget asks for another.
+func runMergeSource(ctx context.Context, d mergeDeps, prompter MergePrompter, current string, source SourceBranch) error {
 	if err := fetchForMerge(ctx, d.client); err != nil {
+		return err
+	}
+
+	return mergeSource(ctx, d, prompter, current, source)
+}
+
+// mergeSource is the one sequence of a merge once the remote was fetched:
+// the checks of the source, the target, the merge. Nothing is checked out
+// before the engine does, so a refusal leaves the user on current.
+func mergeSource(ctx context.Context, d mergeDeps, prompter MergePrompter, current string, source SourceBranch) error {
+	if ok, err := checkSource(ctx, d, source); err != nil || !ok {
+		return err
+	}
+
+	target, err := targetFor(ctx, d, current, source)
+	if err != nil {
 		return err
 	}
 
 	return mergeFetched(ctx, d, prompter, target, source)
 }
 
-// mergeFetched is runMergeSource once the remote was fetched.
-func mergeFetched(ctx context.Context, d mergeDeps, prompter MergePrompter, target string, source SourceBranch) (err error) {
+// targetFor returns the branch source is merged into: current without
+// d.pickTarget, else the local branch the user picks, newest commit first.
+// The cursor starts on current, or on the closest branch in history when
+// current is the branch merged.
+func targetFor(ctx context.Context, d mergeDeps, current string, source SourceBranch) (string, error) {
+	if d.pickTarget == nil {
+		return current, nil
+	}
+
+	locals, err := d.client.LocalBranchesByDate(ctx)
+	if err != nil {
+		return "", fmt.Errorf("list local branches: %w", err)
+	}
+	targets := slices.DeleteFunc(locals, func(n string) bool { return n == source.Name })
+	if len(targets) == 0 {
+		return "", fmt.Errorf("no local branch to merge %q into", source.Name)
+	}
+
+	cursor := current
+	// A remote-only source has no local ref for ClosestBranch to read, and
+	// is never the current branch (collectSources).
+	if !source.RemoteOnly && source.Name == current {
+		if cursor, err = d.client.ClosestBranch(ctx, source.Name); err != nil {
+			return "", fmt.Errorf("find the branch closest to %q: %w", source.Name, err)
+		}
+	}
+	if !slices.Contains(targets, cursor) { // an unborn or orphan current branch
+		cursor = targets[0]
+	}
+
+	return d.pickTarget(ctx, source.Name, targets, cursor) // as it is: huh.ErrUserAborted on esc
+}
+
+// checkSource says whether source may be merged here, before the target is
+// asked: it reads the source alone. A refusal is printed and ok is false; an
+// issue branch is refused with no error, as a redirection.
+func checkSource(ctx context.Context, d mergeDeps, source SourceBranch) (ok bool, err error) {
 	// SAFETY: refuse issue-branch sources — merging one here would bypass the
 	// review check, sub-task guard, and tracker update that issue close
 	// runs. The gate is branch.Parse, so it also catches remote-only issue
@@ -202,27 +289,37 @@ func mergeFetched(ctx context.Context, d mergeDeps, prompter MergePrompter, targ
 				"that runs the review check, the sub-task guard, and the tracker update.\n",
 			source.Name, parsed.IssueID())
 
-		return nil
+		return false, nil
 	}
 	if st, e, ferr := branchpkg.Find(ctx, d.client, source.Name); ferr != nil {
 		// Not merged on a guess: the records are what says it is not an issue branch.
-		return fmt.Errorf("read the branch records: %w", ferr)
+		return false, fmt.Errorf("read the branch records: %w", ferr)
 	} else if e != nil && e.Status == branchpkg.StatusInProgress {
 		fmt.Fprintf(d.client.IO().Out,
 			"%q is tracked for issue %s. Use \"git zf issue close\" to merge it safely —\n"+
 				"that runs the review check, the sub-task guard, and the tracker update.\n",
 			source.Name, st.Slug)
 
-		return nil
+		return false, nil
 	}
 
 	if err := checkSourceRemote(ctx, d.client, source); err != nil {
-		return err
+		return false, err
 	}
 
+	return true, nil
+}
+
+// mergeFetched merges source into target once the source was checked: the
+// pull request, the strategy, the confirmation, the merge, then the delete
+// and the push. target need not be the current branch: the engine checks it
+// out after the confirmation.
+func mergeFetched(
+	ctx context.Context, d mergeDeps, prompter MergePrompter, target string, source SourceBranch,
+) (err error) {
 	// Every step down to the strategy picker may ask the remote or the forge.
 	stop := d.client.IO().Spin("Checking the pull request of " + source.Name)
-	defer func() { stop() }() //nolint:gocritic // stop is replaced by the delete's spinner
+	defer stop()
 
 	mergeCommitted := false
 	created := false
@@ -233,27 +330,22 @@ func mergeFetched(ctx context.Context, d mergeDeps, prompter MergePrompter, targ
 		}
 	}
 
-	// Roll back a just-materialized source when the merge does not commit, so an
-	// aborted/failed merge leaves no orphaned local branch.
+	// An aborted or failed merge leaves no orphaned local branch.
 	defer func() {
-		if !created || mergeCommitted {
-			return
-		}
-		cleanupCtx := context.WithoutCancel(ctx)
-		if delErr := d.client.DeleteLocalBranchSafe(cleanupCtx, source.Name, d.cfg.Branch.Base); delErr != nil {
-			fmt.Fprintf(d.client.IO().Err, "warning: rollback materialized branch %q: %v\n", source.Name, delErr)
+		if created && !mergeCommitted {
+			d.rollbackMaterialized(ctx, source.Name, target)
 		}
 	}()
 
 	// A source with an open pull request is merged by the forge; the pull
-	// request must target the current branch and the source must be the one
+	// request must target the branch picked and the source must be the one
 	// the forge shows.
 	head := issueflow.PullRequestHead(d.client, &d.cfg.IssueTracker, source.Name)
 	forge, pr := issueflow.ForgePullRequest(ctx, d.tracker, d.client.IO().Err, head)
 	var forgeMerge *mergeflow.ForgeMerge
 	if pr != nil {
 		if pr.Base != target {
-			return fmt.Errorf("pull request #%s targets %q, not the current branch %q", pr.Number, pr.Base, target)
+			return fmt.Errorf("pull request #%s targets %q, not %q", pr.Number, pr.Base, target)
 		}
 		if err := issueflow.CheckPushed(ctx, d.client, source.Name); err != nil {
 			return err //nolint:wrapcheck // says what to do
@@ -290,56 +382,20 @@ func mergeFetched(ctx context.Context, d mergeDeps, prompter MergePrompter, targ
 	}
 	mergeCommitted = true
 
-	// Post-merge: offer to remove the source's worktree (when it has one), then
-	// to delete the source (local + remote), then propose push.
-	worktreeRemoved := false
-	if wt != nil {
-		// invokedFrom is "" on purpose: the target is the current branch, so the
-		// user cannot be standing in the source's worktree.
-		worktreeRemoved, err = mergeflow.RemoveWorktreeStep(ctx, d.client, wt, "", prompter.ConfirmRemoveWorktree)
-		if err != nil {
-			return err
-		}
+	if err := d.removeSource(ctx, prompter, source.Name, wt, res.Strategy); err != nil {
+		return err
 	}
 
-	if del, derr := prompter.ConfirmDeleteBranch(ctx, source.Name); derr != nil {
-		return derr //nolint:wrapcheck // prompter already wraps
-	} else if del {
-		stop = d.client.IO().Spin("Deleting the branch " + source.Name)
-		if wt != nil && !worktreeRemoved {
-			fmt.Fprintf(d.client.IO().Err,
-				"warning: branch %q is still checked out in its worktree; delete it after `git worktree remove`\n",
-				source.Name)
-		} else {
-			force := res.Strategy == commit.MergeStrategySquash || res.Strategy == commit.MergeStrategyRebase
-			if delErr := d.client.DeleteLocalBranch(ctx, source.Name, force); delErr != nil {
-				fmt.Fprintf(d.client.IO().Err, "warning: delete branch: %v\n", delErr)
-			}
-		}
-		if d.client.RemoteBranchExists(ctx, source.Name) {
-			if rErr := d.client.DeleteRemoteBranch(ctx, source.Name); rErr != nil {
-				fmt.Fprintf(d.client.IO().Err, "warning: delete remote branch: %v\n", rErr)
-			}
-		}
-		stop()
+	// After a merge by the forge the tag belongs where it merged, never on a
+	// fork, even when the fork still has to get the merge. The head tells a
+	// fork; ForgeMerge.Upstream does not: it is "" too for a fork whose
+	// upstream URL cannot be derived.
+	var tag *pushflow.TagOffer
+	if !res.ViaForge || head == source.Name {
+		tag = pushflow.NewTagOffer(d.client, d.tagForms, res.ViaForge)
 	}
-
-	if d.pushConfirm != nil {
-		skip, auto, rerr := pushflow.ResolveFlags(d.push, d.noPush, d.cfg.Push.Propose)
-		if rerr != nil {
-			return rerr //nolint:wrapcheck // pushflow already wraps
-		}
-		opts := pushflow.Opts{Branch: target, Skip: skip, AutoConfirm: auto}
-		// After a merge by the forge the tag belongs where it merged, never on
-		// a fork, even when the fork still has to get the merge. The head tells
-		// a fork; ForgeMerge.Upstream does not: it is "" too for a fork whose
-		// upstream URL cannot be derived.
-		if !res.ViaForge || head == source.Name {
-			opts.Tag = pushflow.NewTagOffer(d.client, d.tagForms, res.ViaForge)
-		}
-		if perr := pushflow.Propose(ctx, d.client, opts, d.pushConfirm); perr != nil {
-			return perr //nolint:wrapcheck // pushflow already wraps
-		}
+	if err := proposeMergePush(ctx, d, target, tag); err != nil {
+		return err
 	}
 
 	if res.ViaForge {
@@ -351,30 +407,104 @@ func mergeFetched(ctx context.Context, d mergeDeps, prompter MergePrompter, targ
 	return nil
 }
 
-// collectSources returns local ∪ remote-only branches minus target, with
-// remote-only entries flagged. A RemoteBranchNames error degrades to local-only.
-func collectSources(c *git.Client, target string) ([]SourceBranch, error) {
-	locals, err := c.LocalBranchNames()
+// rollbackMaterialized deletes the branch source, just created from the
+// remote for a merge that did not commit. A failed rebase leaves it checked
+// out: HEAD then moves to target, a local branch for sure, which the base
+// branch is not (none detected, or not local). A failure is a warning.
+func (d mergeDeps) rollbackMaterialized(ctx context.Context, source, target string) {
+	cleanupCtx := context.WithoutCancel(ctx)
+	if err := d.client.DeleteLocalBranchSafe(cleanupCtx, source, target); err != nil {
+		fmt.Fprintf(d.client.IO().Err, "warning: rollback materialized branch %q: %v\n", source, err)
+	}
+}
+
+// removeSource runs after a merge that committed: it offers to remove the
+// worktree holding source (wt, nil when none does), then to delete source,
+// local and remote. A delete that fails is a warning: the merge is done.
+func (d mergeDeps) removeSource(
+	ctx context.Context, prompter MergePrompter, source string, wt *git.Worktree, strategy commit.MergeStrategy,
+) error {
+	worktreeRemoved := false
+	if wt != nil {
+		// invokedFrom is "" on purpose: SourceTree returns a worktree only when
+		// it is not the caller's, so the user cannot be standing in it.
+		var err error
+		worktreeRemoved, err = mergeflow.RemoveWorktreeStep(ctx, d.client, wt, "", prompter.ConfirmRemoveWorktree)
+		if err != nil {
+			return err //nolint:wrapcheck // names the step
+		}
+	}
+
+	del, err := prompter.ConfirmDeleteBranch(ctx, source)
+	if err != nil || !del {
+		return err //nolint:wrapcheck // prompter already wraps
+	}
+
+	stop := d.client.IO().Spin("Deleting the branch " + source)
+	defer stop()
+
+	if wt != nil && !worktreeRemoved {
+		fmt.Fprintf(d.client.IO().Err,
+			"warning: branch %q is still checked out in its worktree; delete it after `git worktree remove`\n",
+			source)
+	} else {
+		force := strategy == commit.MergeStrategySquash || strategy == commit.MergeStrategyRebase
+		if delErr := d.client.DeleteLocalBranch(ctx, source, force); delErr != nil {
+			fmt.Fprintf(d.client.IO().Err, "warning: delete branch: %v\n", delErr)
+		}
+	}
+	if d.client.RemoteBranchExists(ctx, source) {
+		if rErr := d.client.DeleteRemoteBranch(ctx, source); rErr != nil {
+			fmt.Fprintf(d.client.IO().Err, "warning: delete remote branch: %v\n", rErr)
+		}
+	}
+
+	return nil
+}
+
+// proposeMergePush offers the push of target after a merge, with tag as its
+// version tag question (nil asks none). No pushConfirm, no proposal.
+func proposeMergePush(ctx context.Context, d mergeDeps, target string, tag *pushflow.TagOffer) error {
+	if d.pushConfirm == nil {
+		return nil
+	}
+
+	skip, auto, err := pushflow.ResolveFlags(d.push, d.noPush, d.cfg.Push.Propose)
+	if err != nil {
+		return err //nolint:wrapcheck // pushflow already wraps
+	}
+
+	opts := pushflow.Opts{Branch: target, Skip: skip, AutoConfirm: auto, Tag: tag}
+
+	return pushflow.Propose(ctx, d.client, opts, d.pushConfirm) //nolint:wrapcheck // pushflow already wraps
+}
+
+// collectSources returns the branches a merge may take: the local ones,
+// newest commit first, then the remote-only ones, newest first and flagged.
+// The current branch is one of them. A source needs a target, so a single
+// local branch is left out. The remote branch named as current is never
+// remote-only: on an unborn or orphan branch, creating it would move HEAD. A
+// source named current is therefore the local, checked-out branch. An error
+// of the remote listing degrades to the local branches alone.
+func collectSources(ctx context.Context, c *git.Client, current string) ([]SourceBranch, error) {
+	locals, err := c.LocalBranchesByDate(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list local branches: %w", err)
 	}
 
-	localSet := make(map[string]bool, len(locals))
-	var out []SourceBranch
-	for _, n := range locals {
-		if n == target {
-			continue
+	out := make([]SourceBranch, 0, len(locals))
+	if len(locals) > 1 {
+		for _, n := range locals {
+			out = append(out, SourceBranch{Name: n})
 		}
-		localSet[n] = true
-		out = append(out, SourceBranch{Name: n})
 	}
 
-	remotes, err := c.RemoteBranchNames()
+	remotes, err := c.RemoteBranchesByDate(ctx)
 	if err != nil {
 		return out, nil //nolint:nilerr // best-effort: degrade to local-only
 	}
 	for _, n := range remotes {
-		if n == target || localSet[n] {
+		if n == current || slices.Contains(locals, n) {
 			continue
 		}
 		out = append(out, SourceBranch{Name: n, RemoteOnly: true})
