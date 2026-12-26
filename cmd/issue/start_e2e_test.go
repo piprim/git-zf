@@ -821,3 +821,59 @@ func TestRunIssueStart_WritesBranchRef_WithParent(t *testing.T) {
 		}
 	})
 }
+
+// The worktree's path needs the repository's name, which needs the remote: a
+// clone whose remote cannot be resolved (two, none of them origin) fails at
+// the worktree question, never before the conflict check, which may end the
+// start on an existing branch.
+func TestRunIssueStart_Worktree_UnresolvedRemote(t *testing.T) {
+	t.Parallel()
+
+	twoRemotes := func(t *testing.T) *startTestRig {
+		t.Helper()
+
+		rig := newStartRig(t)
+		runGitIn(t, rig.dir, "remote", "add", "up", filepath.Join(t.TempDir(), "up.git"))
+		runGitIn(t, rig.dir, "remote", "add", "fork", filepath.Join(t.TempDir(), "fork.git"))
+
+		return rig
+	}
+
+	t.Run("a conflict check that stops the start is reached", func(t *testing.T) {
+		t.Parallel()
+
+		rig := twoRemotes(t)
+		prompter := &scriptedStartPrompter{
+			IssueFromUser: editIssue("ABC-30"),
+			UseWorktree:   true,
+			ConflictAbort: true,
+		}
+
+		err := issueflow.RunIssueStart(t.Context(), rig.noTrackerDeps(issuepkg.IssueStartFlags{}), prompter)
+		if err != nil {
+			t.Errorf("RunIssueStart: %v, want the start to stop with no error", err)
+		}
+		if len(prompter.ConflictSeen) != 1 {
+			t.Errorf("ConflictSeen = %q, want one check", prompter.ConflictSeen)
+		}
+	})
+
+	t.Run("the question fails on the repository's name", func(t *testing.T) {
+		t.Parallel()
+
+		rig := twoRemotes(t)
+		prompter := &scriptedStartPrompter{
+			IssueFromUser:   editIssue("ABC-31"),
+			UseWorktree:     true,
+			ConfirmWorktree: true,
+		}
+
+		err := issueflow.RunIssueStart(t.Context(), rig.noTrackerDeps(issuepkg.IssueStartFlags{}), prompter)
+		if err == nil || !strings.Contains(err.Error(), "resolve repo name") {
+			t.Errorf("RunIssueStart: %v, want an error resolving the repository's name", err)
+		}
+		if len(prompter.ConfirmMessages) != 0 {
+			t.Errorf("ConfirmMessages = %q, want no question", prompter.ConfirmMessages)
+		}
+	})
+}

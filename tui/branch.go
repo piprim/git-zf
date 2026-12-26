@@ -631,6 +631,32 @@ func VariantLabelInput(label *string) *huh.Group {
 	)
 }
 
+// BranchSlugInput asks the slug of a branch about to be created. prefix
+// ("<id>@<type>@") is the prompt, as given: a space after it would read as
+// part of the name. *slug is the slug offered, edited in place; variant is
+// the slugged variant the name keeps after it ("" for none). An input that
+// slugs to nothing is refused inline.
+func BranchSlugInput(prefix, variant string, slug *string) *huh.Group {
+	title := "Branch name"
+	if variant != "" {
+		title = fmt.Sprintf("Branch name (@%s is kept)", variant)
+	}
+
+	return huh.NewGroup(
+		huh.NewInput().
+			Title(title).
+			Prompt(prefix).
+			Validate(func(s string) error {
+				if branch.Slug(s) == "" {
+					return errors.New("name is empty after slugging — use letters, digits, or hyphens")
+				}
+
+				return nil
+			}).
+			Value(slug),
+	)
+}
+
 // BaseBranchPicker lets the user pick the base branch for a new issue branch.
 // defaultBase is pre-selected. branches is the full list of local git branch names.
 func BaseBranchPicker(defaultBase string, branches []string, selected *string) *huh.Group {

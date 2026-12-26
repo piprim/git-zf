@@ -2,13 +2,27 @@ package issueflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/charmbracelet/huh"
 	"github.com/piprim/git-zf/branch"
 	"github.com/piprim/git-zf/git"
 	issuepkg "github.com/piprim/git-zf/issue"
 	"github.com/piprim/git-zf/tracker"
 	"github.com/piprim/git-zf/tui"
+)
+
+// ConfirmAnswer is what the question that creates a branch or a worktree
+// returns. The zero value is ConfirmNo.
+type ConfirmAnswer int
+
+const (
+	ConfirmNo ConfirmAnswer = iota
+	ConfirmYes
+	// ConfirmEdit asks for the branch's slug (EditBranchSlug) before the
+	// question is asked again.
+	ConfirmEdit
 )
 
 // StartPrompter resolves every user-facing decision in the issue-start flow.
@@ -34,12 +48,18 @@ type StartPrompter interface {
 	PickBaseBranch(ctx context.Context, defaultBase string, branches []string) (baseBranch string, err error)
 
 	// ConfirmCreateBranch gates client.CreateBranch. message is the full
-	// human-readable "Create branch %q based on %q?" string.
-	ConfirmCreateBranch(ctx context.Context, message string) (confirmed bool, err error)
+	// human-readable "Create branch %q based on %q?" string. ConfirmEdit asks
+	// for another name first.
+	ConfirmCreateBranch(ctx context.Context, message string) (ConfirmAnswer, error)
 
 	// ConfirmCreateWorktree gates client.CreateWorktree. message is the full
 	// "Create worktree %q at %q based on %q?" string.
-	ConfirmCreateWorktree(ctx context.Context, message string) (confirmed bool, err error)
+	ConfirmCreateWorktree(ctx context.Context, message string) (ConfirmAnswer, error)
+
+	// EditBranchSlug asks the slug of the branch. prefix is "<id>@<type>@", slug
+	// the current one, variant the slugged variant that is kept ("" for none).
+	// ok is false when the input was left (Esc, ctrl+c): raw is then ignored.
+	EditBranchSlug(ctx context.Context, prefix, slug, variant string) (raw string, ok bool, err error)
 
 	// PickTrackerStatus drives the tracker status-picker form. An empty return
 	// signals "no selection" — the caller decides whether to treat that as
@@ -51,10 +71,9 @@ type StartPrompter interface {
 	// through a picker (checkout / variant / abort). Returns (b, nil) on the
 	// clean no-collision path. Returns (nil, nil) to signal "stop here, do
 	// not create or persist" (operator chose abort or checked out the
-	// existing branch). Returns (nil, err) on input or git failures.
-	ResolveBranchConflict(
-		ctx context.Context, client *git.Client, b *branch.Branch, picked *issuepkg.Issue,
-	) (*branch.Branch, error)
+	// existing branch). Returns (nil, err) on input or git failures. A variant
+	// is built on b's slug, which may be an edited one.
+	ResolveBranchConflict(ctx context.Context, client *git.Client, b *branch.Branch) (*branch.Branch, error)
 }
 
 // Compile-time check.
@@ -140,29 +159,58 @@ func (p *HuhStartPrompter) PickUseWorktree(ctx context.Context) (bool, error) {
 	return use, nil
 }
 
-func (p *HuhStartPrompter) ConfirmCreateBranch(ctx context.Context, message string) (bool, error) {
-	var confirmed = true
-	if err := tui.Form(tui.IssueConfirm(message, &confirmed)).RunWithContext(ctx); err != nil {
-		return false, fmt.Errorf("confirm branch: %w", err)
+// ConfirmCreateBranch asks with Yes as the default answer; `e` is ConfirmEdit.
+func (*HuhStartPrompter) ConfirmCreateBranch(ctx context.Context, message string) (ConfirmAnswer, error) {
+	confirmed, edit, err := tui.EditConfirmBranch(ctx, message)
+	if err != nil {
+		return ConfirmNo, fmt.Errorf("confirm branch: %w", err)
 	}
 
-	return confirmed, nil
+	return confirmAnswer(confirmed, edit), nil
 }
 
-func (p *HuhStartPrompter) ConfirmCreateWorktree(ctx context.Context, message string) (bool, error) {
-	var confirmed bool
-	if err := tui.Form(tui.IssueConfirm(message, &confirmed)).RunWithContext(ctx); err != nil {
-		return false, fmt.Errorf("confirm worktree: %w", err)
+// ConfirmCreateWorktree asks with No as the default answer; `e` is ConfirmEdit.
+func (*HuhStartPrompter) ConfirmCreateWorktree(ctx context.Context, message string) (ConfirmAnswer, error) {
+	confirmed, edit, err := tui.EditConfirmWorktree(ctx, message)
+	if err != nil {
+		return ConfirmNo, fmt.Errorf("confirm worktree: %w", err)
 	}
 
-	return confirmed, nil
+	return confirmAnswer(confirmed, edit), nil
+}
+
+func confirmAnswer(confirmed, edit bool) ConfirmAnswer {
+	switch {
+	case edit:
+		return ConfirmEdit
+	case confirmed:
+		return ConfirmYes
+	}
+
+	return ConfirmNo
+}
+
+// EditBranchSlug opens the input on the current slug. Esc and ctrl+c leave it
+// with ok false: the caller goes back to the question.
+func (*HuhStartPrompter) EditBranchSlug(
+	ctx context.Context, prefix, slug, variant string,
+) (raw string, ok bool, err error) {
+	err = tui.Form(tui.BranchSlugInput(prefix, variant, &slug)).RunWithContext(ctx)
+	if errors.Is(err, huh.ErrUserAborted) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("branch name input: %w", err)
+	}
+
+	return slug, true, nil
 }
 
 // ResolveBranchConflict is the production conflict-resolution loop. It is the
 // body of the pre-refactor cmd/issue/conflict.go:resolveBranchConflict lifted
 // verbatim onto the prompter so tests can substitute a scripted result.
 func (*HuhStartPrompter) ResolveBranchConflict(
-	ctx context.Context, client *git.Client, b *branch.Branch, picked *issuepkg.Issue,
+	ctx context.Context, client *git.Client, b *branch.Branch,
 ) (*branch.Branch, error) {
 	for {
 		exists, err := client.BranchExists(b.Name())
@@ -198,7 +246,7 @@ func (*HuhStartPrompter) ResolveBranchConflict(
 				return nil, fmt.Errorf("variant input: %w", err)
 			}
 
-			newB, err := rebuildVariantBranch(picked, label)
+			newB, err := rebuildVariantBranch(b, label)
 			if err != nil {
 				return nil, err
 			}

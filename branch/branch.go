@@ -67,13 +67,29 @@ func New(issueID, branchType, title, variant string) (*Branch, error) {
 	}, nil
 }
 
-func (b Branch) Name() string {
-	if b.variant == "" {
-		return b.issueID + "@" + b.btype + "@" + b.title
+// WithSlug is b's issue and type under another slug: raw is slugged, and so
+// is variant, which replaces b's own ("" gives a 3-part name). Unlike New, a
+// raw that slugs to nothing is an error, never FallbackSlug: the name was
+// typed, not derived from a title.
+func (b Branch) WithSlug(raw, variant string) (*Branch, error) {
+	slug := Slug(raw)
+	if slug == "" {
+		return nil, fmt.Errorf("branch name %q produces an empty slug", raw)
 	}
 
-	return b.issueID + "@" + b.btype + "@" + b.title + "@" + b.variant
+	return New(b.issueID, b.btype, slug, variant)
 }
+
+func (b Branch) Name() string {
+	if b.variant == "" {
+		return b.Prefix() + b.title
+	}
+
+	return b.Prefix() + b.title + "@" + b.variant
+}
+
+// Prefix is what the name holds before its slug: "<issue>@<type>@".
+func (b Branch) Prefix() string { return b.issueID + "@" + b.btype + "@" }
 
 func (b Branch) IssueID() string { return b.issueID }
 func (b Branch) Title() string   { return b.title }

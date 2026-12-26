@@ -92,6 +92,38 @@ When more than one candidate base branch exists, a picker asks. Picking
 another issue's branch makes this one a [sub-task](sub-tasks.md) of it;
 `--parent=<parent-issue-slug>` does the same without the picker.
 
+## Another name for the branch
+
+The slug comes from the issue's title, cut at 50 characters. The question
+that creates the branch or the worktree lets you change it first:
+
+```
+Create branch "ABC-42@feat@add-the-export-of-invoices-to-the-accounting-softw"
+based on "main"?
+    Yes     No
+e edit the name
+```
+
+Enter creates the branch as proposed. `e` opens an input holding the slug,
+after the fixed `ABC-42@feat@`:
+
+```
+Branch name
+ABC-42@feat@add-the-export-of-invoices-to-the-accounting-softw
+```
+
+Only the slug is edited: the ID and the type stay, and so does a
+`--variant`, which the input's title names (`Branch name (@spike is kept)`).
+What you type is slugged like a title (lowercase, letters, digits and
+hyphens, 50 characters at most) and must not be empty afterwards. Enter
+returns to the question, which now names the new branch; Esc, or Enter on
+the same slug, returns to it with nothing changed. The issue keeps its
+title: only the branch is named differently.
+
+A new name is checked like the proposed one: when it exists already, the
+prompt described below comes back. A variant picked there for the previous
+name is dropped by an edit.
+
 ## A second branch on the same issue
 
 The default name is unique per issue. For a spike or a parallel approach,

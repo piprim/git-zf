@@ -5,22 +5,21 @@ import (
 	"fmt"
 
 	"github.com/piprim/git-zf/branch"
-	"github.com/piprim/git-zf/issue"
 )
 
-// rebuildVariantBranch is the pure half of the variant flow: it takes the
-// operator's picked issue and the label they typed, and returns a freshly
-// constructed *branch.Branch. Extracted so it can be unit-tested without
-// the TUI.
-func rebuildVariantBranch(pickedIssue *issue.Issue, label string) (*branch.Branch, error) {
+// rebuildVariantBranch is the pure half of the variant flow: b with the label
+// the operator typed as its variant, in place of any b had. It reads the
+// branch, not the issue's subject: a slug edited at the question is kept.
+// Extracted so it can be unit-tested without the TUI.
+func rebuildVariantBranch(b *branch.Branch, label string) (*branch.Branch, error) {
 	if label == "" {
 		return nil, errors.New("variant label is empty")
 	}
 
-	b, err := branch.New(pickedIssue.ID, pickedIssue.Type, pickedIssue.Subject, label)
+	nb, err := b.WithSlug(b.Title(), label)
 	if err != nil {
 		return nil, fmt.Errorf("rebuild branch with variant: %w", err)
 	}
 
-	return b, nil
+	return nb, nil
 }

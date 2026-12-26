@@ -6,6 +6,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/huh"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/piprim/git-zf/branch"
 )
@@ -30,6 +32,76 @@ func TestVariantLabelInput_returnsGroup(t *testing.T) {
 	if g == nil {
 		t.Fatal("VariantLabelInput returned nil")
 	}
+}
+
+func TestBranchSlugInput(t *testing.T) {
+	t.Parallel()
+
+	open := func(variant string, slug *string) *huh.Form {
+		f := Form(BranchSlugInput("123@feat@", variant, slug))
+		runCmd(f, f.Init())
+
+		return f
+	}
+
+	t.Run("the title names a kept variant", func(t *testing.T) {
+		t.Parallel()
+
+		slug := "old-slug"
+		if view := ansi.Strip(open("spike-one", &slug).View()); !strings.Contains(view, "Branch name (@spike-one is kept)") {
+			t.Errorf("the view does not name the kept variant:\n%s", view)
+		}
+	})
+
+	t.Run("the title names no variant when there is none", func(t *testing.T) {
+		t.Parallel()
+
+		slug := "old-slug"
+		view := ansi.Strip(open("", &slug).View())
+		if !strings.Contains(view, "Branch name") || strings.Contains(view, "(") {
+			t.Errorf("the view = \n%s\nwant the bare title", view)
+		}
+	})
+
+	t.Run("the prompt is the prefix with no space", func(t *testing.T) {
+		t.Parallel()
+
+		slug := "old-slug"
+		if view := ansi.Strip(open("", &slug).View()); !strings.Contains(view, "123@feat@old-slug") {
+			t.Errorf("the view does not hold the whole name:\n%s", view)
+		}
+	})
+
+	t.Run("the cursor is at the end of the prefilled slug", func(t *testing.T) {
+		t.Parallel()
+
+		slug := "old-slug"
+		f := open("", &slug)
+		typeInto(f, "x")
+		press(f, tea.KeyEnter)
+
+		if slug != "old-slugx" {
+			t.Errorf("slug = %q, want %q", slug, "old-slugx")
+		}
+		if f.State != huh.StateCompleted {
+			t.Errorf("form state = %v, want completed", f.State)
+		}
+	})
+
+	t.Run("an input that slugs to nothing is refused", func(t *testing.T) {
+		t.Parallel()
+
+		slug := "!!!"
+		f := open("", &slug)
+		press(f, tea.KeyEnter)
+
+		if f.State == huh.StateCompleted {
+			t.Error("the form completed on an input that slugs to nothing")
+		}
+		if view := ansi.Strip(f.View()); !strings.Contains(view, "empty after slugging") {
+			t.Errorf("the view does not say why:\n%s", view)
+		}
+	})
 }
 
 func branchTestRows(now time.Time) []branch.Row {

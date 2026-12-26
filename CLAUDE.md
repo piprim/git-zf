@@ -70,6 +70,25 @@ To exercise just the start-flow tests:
 
     mise exec -- go test ./cmd/issue/... -run "^TestRunIssueStart_|^TestStartRow_|^TestStartID_|^TestStartCmd_" -v
 
+The question that creates the branch or the worktree answers an
+`issueflow.ConfirmAnswer`: `e` (`ConfirmEdit`) opens
+`StartPrompter.EditBranchSlug` on the branch's slug. `createFlow` owns the
+loop (`confirmBranch`: conflict check, question, edit) and `editBranch` the
+rule: an input left or slugging to the same slug gives the same branch, its
+conflict variant included, and no second conflict check; any other gives
+`Branch.WithSlug` with the flag's variant and goes back to
+`ResolveBranchConflict`. After each call that may open a form the loop reads
+`ctx.Err()` before the call's results. The terminal part is
+`tui.EditConfirmBranch` / `EditConfirmWorktree` (`tui/edit_confirm.go`) and
+`tui.BranchSlugInput`; `editConfirmResult` reads a done context first, and a
+failed program is an error, never the default yes. The scripted prompter
+answers from `Confirms` (a queue; empty, the bool fields) and `Slugs`, and
+its `OnConflict` sees the branch the check is given (`ConflictSeen`).
+
+    mise exec -- go test ./cmd/issue/... -run "^TestRunIssueStart_EditName_" -v
+    mise exec -- go test ./tui/... -run "TestEditConfirm|TestConfirmFormHeight|TestBranchSlugInput" -v
+    mise exec -- go test ./branch/... ./cmd/issueflow/... -run "TestWithSlug|TestRebuildVariantBranch" -v
+
 `issueflow.BuildStartDeps` takes the client its command opened.
 `IssueStartFlags.Tracker` is false for `branch new`, which never asks the
 tracker, and true for `issue start` and `issue list`. When adding a toggle, confirm or picker form, extend

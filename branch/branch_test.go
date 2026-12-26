@@ -228,3 +228,86 @@ func TestParse_threeParts(t *testing.T) {
 		}
 	})
 }
+
+func TestWithSlug(t *testing.T) {
+	t.Parallel()
+
+	base, err := New("123", "feat", "Add the export", "")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	tests := []struct {
+		name, raw, variant string
+		want               string // "" = an error
+	}{
+		{"capitals and spaces", "Export Invoices", "", "123@feat@export-invoices"},
+		{"at, slash and outer spaces", "  a@b / C  ", "", "123@feat@ab-c"},
+		{"a variant is slugged", "short", "Spike One", "123@feat@short@spike-one"},
+		{"cut at the cap", strings.Repeat("a", 60), "", "123@feat@" + strings.Repeat("a", MaxSlugLen)},
+		{"punctuation only", "!!!", "", ""},
+		{"empty", "", "", ""},
+		{"a variant that slugs to nothing", "ok", "!!!", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := base.WithSlug(tt.raw, tt.variant)
+			if tt.want == "" {
+				if err == nil {
+					t.Errorf("WithSlug(%q, %q): no error", tt.raw, tt.variant)
+				}
+				// An error never yields the fallback slug: there is no branch at all.
+				if got != nil {
+					t.Errorf("WithSlug(%q, %q) = %q with its error, want nil", tt.raw, tt.variant, got.Name())
+				}
+
+				return
+			}
+			if err != nil {
+				t.Fatalf("WithSlug(%q, %q): %v", tt.raw, tt.variant, err)
+			}
+			if got.Name() != tt.want {
+				t.Errorf("Name() = %q, want %q", got.Name(), tt.want)
+			}
+
+			t.Run("the result reads back with Parse", func(t *testing.T) {
+				parsed, err := Parse(got.Name())
+				if err != nil {
+					t.Fatalf("Parse(%q): %v", got.Name(), err)
+				}
+				if *parsed != *got {
+					t.Errorf("Parse(%q) = %+v, want %+v", got.Name(), *parsed, *got)
+				}
+			})
+		})
+	}
+
+	t.Run("a variant of the receiver is replaced, not kept", func(t *testing.T) {
+		t.Parallel()
+
+		withVariant, err := New("123", "feat", "Add the export", "two")
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		got, err := withVariant.WithSlug("x", "")
+		if err != nil {
+			t.Fatalf("WithSlug: %v", err)
+		}
+		if got.Name() != "123@feat@x" {
+			t.Errorf("Name() = %q, want %q", got.Name(), "123@feat@x")
+		}
+	})
+
+	t.Run("the receiver is left as it was", func(t *testing.T) {
+		t.Parallel()
+
+		if _, err := base.WithSlug("other", "v"); err != nil {
+			t.Fatalf("WithSlug: %v", err)
+		}
+		if base.Name() != "123@feat@add-the-export" {
+			t.Errorf("receiver Name() = %q after WithSlug", base.Name())
+		}
+	})
+}

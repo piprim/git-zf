@@ -31,7 +31,7 @@ func (*manualForm) PickIssueFromUser(context.Context, string, string, []string) 
 }
 
 func (p *manualForm) ResolveBranchConflict(
-	_ context.Context, _ *git.Client, b *branchpkg.Branch, _ *issuepkg.Issue,
+	_ context.Context, _ *git.Client, b *branchpkg.Branch,
 ) (*branchpkg.Branch, error) {
 	p.assembled = b.Name()
 

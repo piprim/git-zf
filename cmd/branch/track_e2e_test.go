@@ -39,16 +39,19 @@ func (*scriptedTrackPrompter) PickUseWorktree(context.Context) (bool, error) { r
 func (*scriptedTrackPrompter) PickBaseBranch(context.Context, string, []string) (string, error) {
 	return "", nil
 }
-func (*scriptedTrackPrompter) ConfirmCreateBranch(context.Context, string) (bool, error) {
-	return false, nil
+func (*scriptedTrackPrompter) ConfirmCreateBranch(context.Context, string) (issueflow.ConfirmAnswer, error) {
+	return issueflow.ConfirmNo, nil
 }
-func (*scriptedTrackPrompter) ConfirmCreateWorktree(context.Context, string) (bool, error) {
-	return false, nil
+func (*scriptedTrackPrompter) ConfirmCreateWorktree(context.Context, string) (issueflow.ConfirmAnswer, error) {
+	return issueflow.ConfirmNo, nil
+}
+func (*scriptedTrackPrompter) EditBranchSlug(context.Context, string, string, string) (string, bool, error) {
+	return "", false, nil
 }
 func (*scriptedTrackPrompter) PickTrackerStatus(context.Context, string, string, []string) (string, error) {
 	return "", nil
 }
-func (*scriptedTrackPrompter) ResolveBranchConflict(context.Context, *git.Client, *branch.Branch, *issue.Issue) (*branch.Branch, error) {
+func (*scriptedTrackPrompter) ResolveBranchConflict(context.Context, *git.Client, *branch.Branch) (*branch.Branch, error) {
 	return nil, nil
 }
 

@@ -3,45 +3,54 @@ package issueflow
 import (
 	"testing"
 
-	"github.com/piprim/git-zf/issue"
-	"github.com/piprim/git-zf/tracker"
+	"github.com/piprim/git-zf/branch"
 )
 
-func samplePickedIssue() *issue.Issue {
-	return &issue.Issue{
-		Type: "feat",
-		Issue: tracker.Issue{
-			ID:      "ABC-42",
-			Subject: "Add OAuth Login",
-		},
-	}
-}
-
-func TestRebuildVariantBranch_valid(t *testing.T) {
+func TestRebuildVariantBranch(t *testing.T) {
 	t.Parallel()
 
-	b, err := rebuildVariantBranch(samplePickedIssue(), "spike")
+	proposed, err := branch.New("ABC-42", "feat", "Add OAuth Login", "")
 	if err != nil {
-		t.Fatalf("rebuildVariantBranch: %v", err)
+		t.Fatalf("branch.New: %v", err)
+	}
+	edited, err := proposed.WithSlug("login", "")
+	if err != nil {
+		t.Fatalf("WithSlug: %v", err)
+	}
+	editedTwo, err := proposed.WithSlug("login", "two")
+	if err != nil {
+		t.Fatalf("WithSlug: %v", err)
 	}
 
-	if got, want := b.Name(), "ABC-42@feat@add-oauth-login@spike"; got != want {
-		t.Errorf("Name() = %q, want %q", got, want)
-	}
-}
+	for _, tt := range []struct {
+		name  string
+		b     *branch.Branch
+		label string
+		want  string // "" = an error
+	}{
+		{"a label names a variant", proposed, "spike", "ABC-42@feat@add-oauth-login@spike"},
+		{"a label that slugs to nothing is refused", proposed, "!!!", ""},
+		{"an empty label is refused", proposed, "", ""},
+		{"the variant is built on an edited slug", edited, "spike", "ABC-42@feat@login@spike"},
+		{"a variant of the branch is replaced", editedTwo, "spike", "ABC-42@feat@login@spike"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-func TestRebuildVariantBranch_invalidLabel(t *testing.T) {
-	t.Parallel()
+			got, err := rebuildVariantBranch(tt.b, tt.label)
+			if tt.want == "" {
+				if err == nil {
+					t.Errorf("rebuildVariantBranch(%q, %q): no error", tt.b.Name(), tt.label)
+				}
 
-	if _, err := rebuildVariantBranch(samplePickedIssue(), "!!!"); err == nil {
-		t.Error("expected error for label slugging to empty, got nil")
-	}
-}
-
-func TestRebuildVariantBranch_emptyLabel(t *testing.T) {
-	t.Parallel()
-
-	if _, err := rebuildVariantBranch(samplePickedIssue(), ""); err == nil {
-		t.Error("expected error for empty label, got nil")
+				return
+			}
+			if err != nil {
+				t.Fatalf("rebuildVariantBranch(%q, %q): %v", tt.b.Name(), tt.label, err)
+			}
+			if got.Name() != tt.want {
+				t.Errorf("Name() = %q, want %q", got.Name(), tt.want)
+			}
+		})
 	}
 }

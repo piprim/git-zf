@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/piprim/git-zf/branch"
 	"github.com/piprim/git-zf/config"
@@ -321,43 +322,42 @@ func resolveUseWorktree(ctx context.Context, deps StartDeps, prompter StartPromp
 	return use, nil
 }
 
-// createFlowCreator is the mode-specific middle of createFlow: confirm with
-// the user, create the branch or worktree, and print the success (or abort)
-// message. Returns created=false with no error when the user aborts.
-// kind ("branch" / "worktree") is used in the record-failure warning.
-type createFlowCreator func(
-	ctx context.Context, deps StartDeps, prompter StartPrompter, branchName, base string,
-) (created bool, kind string, err error)
+// createFlowCreator is the mode-specific middle of createFlow, the question
+// and the creation apart: the question may be asked several times, on a
+// branch name that an edit changed in between.
+type createFlowCreator struct {
+	// kind ("branch" / "worktree") is used in the record-failure warning.
+	kind string
+	// ask is the question that creates branchName.
+	ask func(ctx context.Context, prompter StartPrompter, branchName, base string) (ConfirmAnswer, error)
+	// create creates the branch or the worktree and prints the success message.
+	create func(ctx context.Context, branchName, base string) error
+}
 
-// createFlow implements the shared prepare→resolve-conflict→[creator]→record→tracker
-// pipeline. creator handles the mode-specific confirm+create+output middle.
+// createFlow implements the shared prepare→resolve-conflict→confirm→create→record→tracker
+// pipeline. newCreator gives the mode-specific question and creation.
 func createFlow(
 	ctx context.Context, deps StartDeps,
 	prompter StartPrompter,
-	picked *issue.Issue, creator createFlowCreator) error {
+	picked *issue.Issue, newCreator func(*StartDeps) createFlowCreator) error {
 	b, base, err := prepareBranch(ctx, deps, picked)
 	if err != nil {
 		return err
 	}
 
-	b, err = prompter.ResolveBranchConflict(ctx, deps.Client, b, picked)
-	if err != nil {
-		return fmt.Errorf("resolve branch conflict: %w", err)
+	creator := newCreator(&deps)
+
+	ask := func(ctx context.Context, branchName string) (ConfirmAnswer, error) {
+		return creator.ask(ctx, prompter, branchName, base)
 	}
 
-	if b == nil {
-		return nil
-	}
-
-	branchName := b.Name()
-
-	created, kind, err := creator(ctx, deps, prompter, branchName, base)
-	if err != nil {
+	b, err = confirmBranch(ctx, &deps, prompter, b, ask)
+	if err != nil || b == nil {
 		return err
 	}
 
-	if !created {
-		return nil
+	if err := creator.create(ctx, b.Name(), base); err != nil {
+		return err
 	}
 
 	publishRepoIssue(ctx, deps.Client, picked)
@@ -374,7 +374,7 @@ func createFlow(
 		Parent: deps.Flags.ParentIssueSlug, TrackerType: trackerType, IssueID: picked.RecordID,
 	}
 	if err := branch.Start(ctx, deps.Client, b.IssueID(), op); err != nil {
-		fmt.Fprintf(deps.Client.IO().Err, "warning: %s created but its record failed: %v\n", kind, err)
+		fmt.Fprintf(deps.Client.IO().Err, "warning: %s created but its record failed: %v\n", creator.kind, err)
 	} else if err := branch.Push(ctx, deps.Client, b.IssueID()); err != nil {
 		fmt.Fprintf(deps.Client.IO().Err, "warning: push branch ref: %v\n", err)
 	}
@@ -390,66 +390,183 @@ func createFlow(
 	return nil
 }
 
-func branchCreator(
-	ctx context.Context,
-	deps StartDeps,
-	prompter StartPrompter,
-	branchName,
-	base string) (bool, string, error) {
-	confirmed, err := prompter.ConfirmCreateBranch(ctx,
-		fmt.Sprintf("Create branch %q based on %q?", branchName, base))
-	if err != nil {
-		return false, "", fmt.Errorf("confirm create branch: %w", err)
+// confirmBranch is the loop between the conflict check, the question and the
+// edit of the name: it returns the branch to create, or nil with no error
+// when the start stops there (the operator said no, aborted in the conflict
+// picker or checked out the existing branch).
+//
+// After each call that may open a form the context is read before the call's
+// own results: a done context (ctrl+c under tui.InterruptContext, a timeout)
+// ends the loop with its error, whatever the form returned, a yes included.
+func confirmBranch(
+	ctx context.Context, deps *StartDeps, prompter StartPrompter, b *branch.Branch,
+	ask func(ctx context.Context, branchName string) (ConfirmAnswer, error),
+) (*branch.Branch, error) {
+	// resolve is false after an edit that changed nothing: the branch is the
+	// one the conflict check already settled, its variant included.
+	cur, resolve := b, true
+
+	for {
+		if err := ctxFirst(ctx, nil); err != nil {
+			return nil, err
+		}
+
+		if resolve {
+			var err error
+			if cur, err = resolveConflict(ctx, deps.Client, prompter, cur); err != nil || cur == nil {
+				return nil, err
+			}
+		}
+
+		answer, askErr := ask(ctx, cur.Name())
+		if err := ctxFirst(ctx, askErr); err != nil {
+			return nil, err
+		}
+
+		switch answer {
+		case ConfirmYes:
+			return cur, nil
+		case ConfirmEdit:
+		default:
+			fmt.Fprintln(deps.Client.IO().Out, "Aborted.")
+
+			return nil, nil
+		}
+
+		var editErr error
+		cur, resolve, editErr = editBranch(ctx, deps.Flags.Variant, prompter, cur)
+		if err := ctxFirst(ctx, editErr); err != nil {
+			return nil, err
+		}
 	}
-
-	if !confirmed {
-		fmt.Fprintln(deps.Client.IO().Out, "Aborted.")
-
-		return false, "", nil
-	}
-
-	if err := deps.Client.CreateBranch(branchName, base); err != nil {
-		return false, "", fmt.Errorf("create branch: %w", err)
-	}
-
-	fmt.Fprintf(deps.Client.IO().Out, "Switched to new branch %q (based on %q)\n", branchName, base)
-
-	return true, "branch", nil
 }
 
-func worktreeCreator(
-	ctx context.Context, deps StartDeps,
-	prompter StartPrompter, branchName, base string) (bool, string, error) {
-	repoRoot := deps.Client.WorkingTreeRoot()
+// ctxFirst is the error a step of confirmBranch ends with: the context's when
+// it is done, whatever the step returned, err otherwise.
+func ctxFirst(ctx context.Context, err error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return fmt.Errorf("start: %w", cerr)
+	}
 
-	repoName, err := deps.Client.RepoName()
+	return err
+}
+
+// resolveConflict runs the conflict check on b: nil with no error is "stop
+// here".
+func resolveConflict(
+	ctx context.Context, client *git.Client, prompter StartPrompter, b *branch.Branch,
+) (*branch.Branch, error) {
+	resolved, err := prompter.ResolveBranchConflict(ctx, client, b)
+	if cerr := ctxFirst(ctx, nil); cerr != nil {
+		return nil, cerr
+	}
 	if err != nil {
-		return false, "", fmt.Errorf("resolve repo name: %w", err)
+		return nil, fmt.Errorf("resolve branch conflict: %w", err)
 	}
 
-	path := worktreePath(repoRoot, deps.Cfg.Branch.WorktreeDir, repoName, branchName)
+	return resolved, nil
+}
 
-	confirmed, err := prompter.ConfirmCreateWorktree(ctx,
-		fmt.Sprintf("Create worktree %q at %q based on %q?", branchName, path, base))
+// editBranch asks another slug for b. An input that was left, or that slugs
+// to b's own slug (a capital or a trailing space is no change), gives b back
+// as it is, with the variant the conflict check may have added: changed is
+// false and the conflict check is not run again. Any other input rebuilds the
+// branch with the variant of the flag, not b's: a variant picked for the
+// previous name is dropped, and the new name goes through the conflict check.
+func editBranch(
+	ctx context.Context, variant string, prompter StartPrompter, b *branch.Branch,
+) (edited *branch.Branch, changed bool, err error) {
+	raw, ok, err := prompter.EditBranchSlug(ctx, b.Prefix(), b.Title(), branch.Slug(variant))
 	if err != nil {
-		return false, "", fmt.Errorf("confirm create worktree: %w", err)
+		return nil, false, fmt.Errorf("edit branch name: %w", err)
 	}
 
-	if !confirmed {
-		fmt.Fprintln(deps.Client.IO().Out, "Aborted.")
-
-		return false, "", nil
+	if !ok || branch.Slug(raw) == b.Title() {
+		return b, false, nil
 	}
 
-	if err := deps.Client.CreateWorktree(ctx, branchName, base, path); err != nil {
-		return false, "", fmt.Errorf("create worktree: %w", err)
+	nb, err := b.WithSlug(raw, variant)
+	if err != nil {
+		return nil, false, fmt.Errorf("edit branch name: %w", err)
 	}
 
-	fmt.Fprintf(deps.Client.IO().Out, "Created worktree %q at %q (based on %q)\n", branchName, path, base)
+	return nb, true, nil
+}
 
-	fmt.Fprintln(deps.Client.IO().Out, tui.HintStyle.Render("Run 'cd "+path+"' to begin working."))
+func branchCreator(deps *StartDeps) createFlowCreator {
+	return createFlowCreator{
+		kind: "branch",
+		ask: func(ctx context.Context, prompter StartPrompter, branchName, base string) (ConfirmAnswer, error) {
+			answer, err := prompter.ConfirmCreateBranch(ctx,
+				fmt.Sprintf("Create branch %q based on %q?", branchName, base))
+			if err != nil {
+				return ConfirmNo, fmt.Errorf("confirm create branch: %w", err)
+			}
 
-	return true, "worktree", nil
+			return answer, nil
+		},
+		create: func(_ context.Context, branchName, base string) error {
+			if err := deps.Client.CreateBranch(branchName, base); err != nil {
+				return fmt.Errorf("create branch: %w", err)
+			}
+
+			fmt.Fprintf(deps.Client.IO().Out, "Switched to new branch %q (based on %q)\n", branchName, base)
+
+			return nil
+		},
+	}
+}
+
+// worktreeCreator reads the repository's name once, at the first question:
+// a remote that cannot be resolved must not fail the start before the
+// conflict check, which may end it on an existing branch. The path of the
+// worktree is computed from the branch name at each question and at the
+// creation, so it follows an edited name.
+func worktreeCreator(deps *StartDeps) createFlowCreator {
+	repoName := sync.OnceValues(deps.Client.RepoName)
+
+	pathOf := func(branchName string) (string, error) {
+		name, err := repoName()
+		if err != nil {
+			return "", fmt.Errorf("resolve repo name: %w", err)
+		}
+
+		return worktreePath(deps.Client.WorkingTreeRoot(), deps.Cfg.Branch.WorktreeDir, name, branchName), nil
+	}
+
+	return createFlowCreator{
+		kind: "worktree",
+		ask: func(ctx context.Context, prompter StartPrompter, branchName, base string) (ConfirmAnswer, error) {
+			path, err := pathOf(branchName)
+			if err != nil {
+				return ConfirmNo, err
+			}
+
+			answer, err := prompter.ConfirmCreateWorktree(ctx,
+				fmt.Sprintf("Create worktree %q at %q based on %q?", branchName, path, base))
+			if err != nil {
+				return ConfirmNo, fmt.Errorf("confirm create worktree: %w", err)
+			}
+
+			return answer, nil
+		},
+		create: func(ctx context.Context, branchName, base string) error {
+			path, err := pathOf(branchName)
+			if err != nil {
+				return err
+			}
+
+			if err := deps.Client.CreateWorktree(ctx, branchName, base, path); err != nil {
+				return fmt.Errorf("create worktree: %w", err)
+			}
+
+			fmt.Fprintf(deps.Client.IO().Out, "Created worktree %q at %q (based on %q)\n", branchName, path, base)
+
+			fmt.Fprintln(deps.Client.IO().Out, tui.HintStyle.Render("Run 'cd "+path+"' to begin working."))
+
+			return nil
+		},
+	}
 }
 
 // resolveParentSlug derives the parent issue slug from the chosen base branch,
